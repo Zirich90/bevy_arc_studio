@@ -7,9 +7,9 @@ https://github.com/user-attachments/assets/350c3808-5fd0-472f-8c72-ffeb1465093c
 
 **AI-first procedural 3D environment studio & editor GUI for Bevy 0.20** · `MIT OR Apache-2.0`
 
-English · [Русский](#русский)
+English · [Русский](#русский) · [Downloads](https://github.com/Zirich90/bevy_arc_studio/releases/latest) · [Quick start](#quick-start) · [Быстрый старт](#быстрый-старт)
 
-Originally created to build levels for an upcoming RPG, it combines procedural terrain generation with manual scene editing and a remote command protocol (`bevy_remote`), so worlds can be built by hand or by AI agents (such as Codex).
+Originally created to build levels for an upcoming RPG, it combines procedural terrain generation with manual scene editing and a remote command protocol (`bevy_remote`), so worlds can be built by hand or by AI agents.
 
 ![Editor](docs/screenshots/concept_visual/01_classic_1600_en.png)
 
@@ -19,7 +19,7 @@ Originally created to build levels for an upcoming RPG, it combines procedural t
 
 | Asset browser | Play-in-Editor (scene rollback) |
 |---|---|
-| ![Asset browser](docs/screenshots/e5_asset_browser.png) | ![Play mode](docs/screenshots/e6_play_mode.png) |
+| ![Asset browser](docs/screenshots/stage_design14_smart.png) | ![Play mode](docs/screenshots/e6_play_mode.png) |
 
 | Misty dusk lake | Sunny alpine noon |
 |---|---|
@@ -34,7 +34,9 @@ Originally created to build levels for an upcoming RPG, it combines procedural t
 - Extensible `EditorRegistry`: tools (with hotkeys), panels and inspector tabs are registered by plugins (`WorldEnvironmentPlugin`, `LevelBuilderPlugin`, ...).
 - Unified transactional undo/redo (world settings, objects, terrain strokes, reparenting, components).
 - Level Builder (`L`): modular tiles on a snap grid (floor, wall, doorway with swinging door, arch, pillar, stairs, roof, torch with a point light), multiple floors, rooms drawn by drag; navigation is rebuilt on change.
-- Asset Browser: `.glb`/`.gltf` models, prefabs (`.prefab.json`), scenes and the procedural/level kit, click to place.
+- **Projects** open from a list of recent projects and remember the last scene. Recovery copies protect unsaved work.
+- **Asset browser** searches English and Russian names, file paths and categories. Preview models, prefabs and built-in objects before placing them.
+- **RTS: Epsilon** adds an arena, unit selection and a top-down camera. Enable one game module at a time in **Modules**.
 - AI control: every action is a `StudioCommand` pushed through a reflected resource over `bevy_remote` (BRP), screenshots via `brp_extras/screenshot`. Commands cover terrain, objects, camera, Level Builder, water, prefabs, modules and plugin commands; payloads in [SKILL.md](SKILL.md), live schema via `Describe`.
 - Play-in-Editor: `Play` / `Pause` / `Stop` in the toolbar. Play snapshots the whole scene (world settings, objects, tiles, doors, prefab instances, actors, editor camera, undo stacks); Stop restores it exactly, so nothing done while playing (moved characters, opened doors, spawned effects, changed HP) survives. Also available to agents as `StudioCommand::SetPlayMode { mode }`.
 - Separate game process: save a `.scn.json` scene, then use the **Separate game** window to Launch it. The editor uses BRP port 15702; the game uses 15704. The live entity tree refreshes automatically; components can be read and edited, and the game supports Pause / Resume / Stop. Stop leaves the editor scene unchanged. Use **Switch game to scene** to load another saved scene and resume Play. [Usage and BRP commands](docs/architecture/10_separate_game.md).
@@ -71,7 +73,7 @@ Choose **View → Interface Layout** or press **Ctrl+Shift+1/2/3**. Classic keep
 
 | Classic | Focus | Smart |
 |---|---|---|
-| ![Classic](docs/screenshots/ArcStudio_3_Layouts/Classic.png) | ![Focus](docs/screenshots/ArcStudio_3_Layouts/Focus.png) | ![Smart](docs/screenshots/ArcStudio_3_Layouts/Smart_Scene.png) |
+| ![Classic](docs/screenshots/stage_design15_classic.png) | ![Focus](docs/screenshots/stage_design15_focus.png) | ![Smart](docs/screenshots/stage_design15_smart.png) |
 
 The interface is bilingual: **Settings → Language** switches English/Russian, and the choice persists in `ArcStudio/interface.json`.
 
@@ -79,7 +81,7 @@ Use **Window** to show and pin panels. Press **Ctrl+K** to search commands, pane
 
 ArcStudio saves interface preferences to `ArcStudio/interface.json` in the user configuration directory. **View → Interface Layout** can reset the current profile or all profiles.
 
-Use **File → Scene Path…** to edit the scene path, then choose **File → Save Scene** or **File → Load Scene**. The toolbar’s **Save Scene** button uses the same path.
+Use **File → Open Scene…** to switch scenes. **Ctrl+S** saves the current scene. **Ctrl+Shift+S** opens **Save As…**. If you have unsaved edits, you can save them, discard them or cancel before switching.
 
 Plugins register a stable panel ID and a shared renderer through `EditorRegistry` using `register_panel` or `register_panel_def`. Unclassified inspector panels appear in Smart → Modules. Panel renderers use the same command queue across layouts.
 
@@ -97,6 +99,8 @@ Register inspector panels at `PanelLocation::RightInspector` to make them availa
 | `Shift` (while dragging) | Surface Snap |
 | `F5` / `F6` / `Shift+F5` | Play / Pause (resume) / Stop (rollback) |
 | `Tab` | Toggle Editor Mode / Play Mode (Stop) |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save scene / Save as |
+| `F1` / `Ctrl+K` | Guided tour / Command palette |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 | RMB + `WASD` | Fly mode |
 | `Delete` | Delete selected |
@@ -105,7 +109,15 @@ Register inspector panels at `PanelLocation::RightInspector` to make them availa
 
 ## Quick start
 
-Prebuilt editor binaries for Windows, Linux and macOS are attached to the [latest release](https://github.com/Zirich90/bevy_arc_studio/releases/latest); each archive bundles the app with `assets/`, scenes, modules and Quillshade materials. Or build from source:
+Download the archive for your platform from [Releases](https://github.com/Zirich90/bevy_arc_studio/releases/latest). Windows and Linux builds target x86-64. The macOS build targets Apple Silicon. Extract the entire archive and launch `bevy_arc_studio` (`bevy_arc_studio.exe` on Windows). Keep `assets/`, `scenes/`, `modules/` and `quillshade/` beside the executable.
+
+1. Choose **New project**, enter a name and select a parent folder. Start with **Empty grid**, **Alpine lake**, **RTS map** or **RPG camp**.
+2. Click a model in the asset browser to preview it, then click in the scene to place it. Hold **Shift** to repeat or press **Esc** to cancel.
+3. Press **Ctrl+S** to save. New projects start with `scenes/main.scn.json` under the project folder. Use **F1** for a guided tour.
+
+### Run from source
+
+With stable Rust installed, run from the repository root.
 
 ```bash
 ./run.sh            # Windows: run.bat
@@ -135,7 +147,8 @@ Use `BevyArcStudioPlugin::with_spec(WorldSpec::from_preset(..))` to start from a
 | Path | Contents |
 |---|---|
 | `bevy_arc_studio` (root, `src/`) | the editor library: terrain, level builder, navigation, scene I/O, BRP commands |
-| `crates/arc_studio_app` | the stock binary (`cargo run`) with PF2e built in |
+| `crates/arc_studio_app` | the stock binary (`cargo run`) with PF2e and RTS modules |
+| `crates/bevy_arc_rts` | Epsilon RTS plugin, with unit definitions in `modules/rts/units/` |
 | `crates/bevy_arc_pf2e` | optional Pathfinder 2e crate (actors, tactical combat) behind editor extension points |
 | `crates/quillshade`, `quillshade/`, `assets/quillshade/` | generated Quillshade runtime, source RON and shader/material assets |
 | `vendor/bevy_noodle` | pinned upstream native node editor (MIT) |
@@ -151,6 +164,8 @@ The project was built by an AI agent from independent mathematical specification
 - Flight logs: [docs/clean_room_audit/logs/](docs/clean_room_audit/logs/)
 
 ## Project Status & Contributing
+
+[Zirich90](https://github.com/Zirich90) maintains ArcStudio. [Codex](https://github.com/codex) assisted with the [editor redesign, project workflows and regression tests](https://github.com/Zirich90/bevy_arc_studio/commit/bfc6e39b368f358d99d8e98b75bd5b575f8b7a26).
 
 **Bevy ArcStudio** is being developed alongside my own upcoming RPG. My primary focus is building the game and evolving this editor to fit its needs, so I can't promise a strict release schedule or full-time support.
 
@@ -170,9 +185,9 @@ Duck.glb: Sony Computer Entertainment Inc. (CC-BY 4.0) via Khronos glTF Sample A
 
 **ИИ-ориентированная студия процедурной 3D-среды и визуальный редактор для Bevy 0.20.**
 
-Проект создавался как рабочий инструмент для уровней моей будущей RPG. Он сочетает процедурную генерацию и ручное редактирование сцены с протоколом `bevy_remote`, поэтому локации можно собирать и мышкой, и с помощью ИИ-агентов (например, Codex).
+Проект создавался как рабочий инструмент для уровней моей будущей RPG. Он сочетает процедурную генерацию и ручное редактирование сцены с протоколом `bevy_remote`, поэтому локации можно собирать и мышкой, и с помощью ИИ-агентов.
 
-![Редактор](docs/screenshots/concept_visual/04_classic_1600_ru.png)
+![Редактор](docs/screenshots/stage_design15_classic.png)
 
 | Конструктор уровней | Тактический бой PF2e (Play) |
 |---|---|
@@ -180,7 +195,7 @@ Duck.glb: Sony Computer Entertainment Inc. (CC-BY 4.0) via Khronos glTF Sample A
 
 | Браузер ассетов | Play-in-Editor (откат сцены) |
 |---|---|
-| ![Браузер ассетов](docs/screenshots/e5_asset_browser.png) | ![Play](docs/screenshots/e6_play_mode.png) |
+| ![Браузер ассетов](docs/screenshots/stage_design14_smart.png) | ![Play](docs/screenshots/e6_play_mode.png) |
 
 ### Возможности
 
@@ -191,7 +206,9 @@ Duck.glb: Sony Computer Entertainment Inc. (CC-BY 4.0) via Khronos glTF Sample A
 - Расширяемый `EditorRegistry`: инструменты (с хоткеями), панели и вкладки инспектора регистрируются плагинами (`WorldEnvironmentPlugin`, `LevelBuilderPlugin`, ...).
 - Единый транзакционный Undo/Redo (настройки мира, объекты, мазки рельефа, смена родителя, компоненты).
 - Level Builder (`L`): модульные тайлы на сетке (пол, стена, проём с открывающейся дверью, арка, колонна, лестница, крыша, факел с точечным светом), несколько этажей, комнаты протягиваются мышью; навигация перестраивается автоматически.
-- Asset Browser: модели `.glb`/`.gltf`, префабы (`.prefab.json`), сцены и процедурный набор/набор уровня, размещение по клику.
+- **Проекты** можно открыть из списка недавних. Редактор запоминает последнюю сцену и сохраняет копии для восстановления.
+- **Каталог ассетов** поддерживает поиск по русским и английским названиям, путям и категориям. Для моделей, префабов и встроенных объектов доступен предпросмотр размещения.
+- **RTS: Epsilon** добавляет арену, выделение отрядов и камеру сверху. На вкладке «Модули» включайте по одному игровому модулю.
 - Управление ИИ-агентами: команды `StudioCommand` через рефлектируемый ресурс по `bevy_remote` (BRP), скриншоты через `brp_extras/screenshot`. Команды для рельефа, объектов, камеры, Level Builder, воды, префабов, модулей и плагинов; форматы в [SKILL.md](SKILL.md), актуальная схема через `Describe`.
 - Play-in-Editor: кнопки `Play` / `Pause` / `Stop` в тулбаре. Play делает снимок всей сцены (настройки мира, объекты, тайлы, двери, инстансы префабов, акторы, камера редактора, стеки undo); Stop восстанавливает её точь-в-точь: сдвинутые персонажи, открытые двери, эффекты и изменённое HP не сохраняются. Для агентов: `StudioCommand::SetPlayMode { mode }`.
 - Отдельный игровой процесс: сохраните сцену `.scn.json` и запустите её через **Separate game → Launch**. BRP редактора — порт 15702, игры — 15704. Дерево сущностей обновляется автоматически; доступны чтение и правка компонентов, Pause / Resume / Stop. Stop сохраняет редакторскую сцену без изменений. **Switch game to scene** загружает другую сохранённую сцену и продолжает Play. [Инструкция и команды BRP](docs/architecture/10_separate_game.md).
@@ -232,13 +249,23 @@ Duck.glb: Sony Computer Entertainment Inc. (CC-BY 4.0) via Khronos glTF Sample A
 | `Shift` (при перетаскивании) | Surface Snap |
 | `F5` / `F6` / `Shift+F5` | Play / Pause (продолжить) / Stop (откат) |
 | `Tab` | Режим редактора / Play (Stop) |
+| `Ctrl+S` / `Ctrl+Shift+S` | Сохранить сцену / Сохранить как |
+| `F1` / `Ctrl+K` | Обучение / Палитра команд |
 | `Ctrl+Z` / `Ctrl+Y` | Отмена / Повтор |
 | ПКМ + `WASD` | Режим полёта (Fly) |
 | `Delete` | Удалить выбранное |
 
 ### Быстрый старт
 
-Готовые бинарники редактора для Windows, Linux и macOS прикреплены к [последнему релизу](https://github.com/Zirich90/bevy_arc_studio/releases/latest); в архиве приложение вместе с `assets/`, сценами, модулями и материалами Quillshade. Или сборка из исходников:
+Скачайте архив из [последнего релиза](https://github.com/Zirich90/bevy_arc_studio/releases/latest) для Windows x86-64, Linux x86-64 или macOS на Apple Silicon. Распакуйте его целиком. Запустите `bevy_arc_studio` (в Windows — `bevy_arc_studio.exe`). Оставьте папки `assets/`, `scenes/`, `modules/` и `quillshade/` рядом с программой.
+
+1. Выберите «Новый проект», укажите имя и родительскую папку. Доступны четыре шаблона — «Пустая сетка», «Горное озеро», «Карта RTS» и «Лагерь RPG».
+2. Нажмите на модель в каталоге для предпросмотра, затем щёлкните на сцене для размещения. Удерживайте **Shift** для повторной установки. **Esc** отменяет размещение.
+3. Нажмите **Ctrl+S**. Начальная сцена проекта хранится в `scenes/main.scn.json`. Чтобы сохранить копию, нажмите **Ctrl+Shift+S**. Обучение открывается по **F1**.
+
+#### Запуск из исходников
+
+Установите стабильную версию Rust и выполните команду из корня репозитория.
 
 ```bash
 ./run.sh            # Windows: run.bat
@@ -257,7 +284,8 @@ app.add_plugins(bevy_arc_pf2e::Pf2ePlugin); // опционально: моду�
 | Путь | Содержимое |
 |---|---|
 | `bevy_arc_studio` (корень, `src/`) | библиотека редактора: рельеф, конструктор уровней, навигация, ввод-вывод сцены, команды BRP |
-| `crates/arc_studio_app` | стандартное приложение (`cargo run`) со встроенным PF2e |
+| `crates/arc_studio_app` | стандартное приложение (`cargo run`) с модулями PF2e и RTS |
+| `crates/bevy_arc_rts` | модуль RTS Epsilon, описания юнитов в `modules/rts/units/` |
 | `crates/bevy_arc_pf2e` | необязательный крейт Pathfinder 2e (актёры, тактический бой) через точки расширения редактора |
 | `modules/<id>/module.json` | файлы модулей, которые видит вкладка *Modules*; включаются/выключаются на лету |
 
@@ -265,10 +293,12 @@ app.add_plugins(bevy_arc_pf2e::Pf2ePlugin); // опционально: моду�
 
 - Манифест со слепками SHA-256 спецификаций: [CLEAN_ROOM_PROOF.md](docs/clean_room_audit/CLEAN_ROOM_PROOF.md)
 - Математические спецификации: [docs/architecture/01..05](docs/architecture/01_viewport_camera_math.md)
-- Промпты этапов: [docs/clean_room_audit/prompts/](docs/clean_room_audit/prompts/) (этапы 00–12, E0–E9)
+- Промпты этапов: [docs/clean_room_audit/prompts/](docs/clean_room_audit/prompts/)
 - Бортовые журналы: [docs/clean_room_audit/logs/](docs/clean_room_audit/logs/)
 
 ### Статус проекта и участие
+
+Проект поддерживает [Zirich90](https://github.com/Zirich90). [Codex](https://github.com/codex) участвовал в [обновлении интерфейса, работе над проектами и регрессионными тестами](https://github.com/Zirich90/bevy_arc_studio/commit/bfc6e39b368f358d99d8e98b75bd5b575f8b7a26).
 
 В первую очередь я развиваю этот инструмент под задачи своей игры, поэтому уделяю репозиторию время по мере возможности. Тем не менее, я открыт к идеям сообщества: **форки и пулл-реквесты приветствуются**. Буду рад смотреть и вливать полезные доработки по мере свободного времени!
 

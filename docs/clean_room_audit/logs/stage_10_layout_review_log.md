@@ -3,9 +3,9 @@
 - Дата проверки: 2026-11-04.
 - Исполняемый файл запущен через Cargo в пользовательском сеансе Windows.
 - BRP на 15702 сохранил кадры редактора размером 1600×900.
-- Classic: docs/screenshots/layout_classic.png, кадр просмотрен.
-- Focus: docs/screenshots/layout_focus.png, кадр просмотрен.
-- Smart Scene: docs/screenshots/layout_smart.png, кадр просмотрен.
+- Classic: docs/screenshots/ArcStudio_3_Layouts/Classic.png, кадр просмотрен.
+- Focus: docs/screenshots/ArcStudio_3_Layouts/Focus.png, кадр просмотрен.
+- Smart Scene: docs/screenshots/ArcStudio_3_Layouts/Smart_Scene.png, кадр просмотрен.
 - Smart Terrain: docs/screenshots/layout_smart_terrain.png, кадр просмотрен.
 - Переключение меню Classic → Focus → Smart отработало, Move виден на кадрах.
 - В Smart Terrain Move сохранился, отображаются генерация, кисти и слои.

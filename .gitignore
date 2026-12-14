@@ -10,6 +10,8 @@ graphify-out/
 /.codex/config.toml
 /.aws/
 /.claude/
+CLAUDE.md
+.claude.md
 /docs/chat/
 /ArcStudio_Layouts_*.zip
 /docs/screenshots/ArcStudio_*.zip
