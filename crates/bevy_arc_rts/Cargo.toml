@@ -1,0 +1,14 @@
+[package]
+name = "bevy_arc_rts"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "RTS pilot module for Bevy ArcStudio: Epsilon faction (Mental Omega-inspired), C&C3-style HUD"
+
+[dependencies]
+bevy = { version = "0.20.0", features = ["bevy_remote"] }
+bevy_egui = "0.43.1"
+bevy_arc_studio = { path = "../.." }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ron = "0.12"

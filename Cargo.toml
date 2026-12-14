@@ -1,7 +1,7 @@
 [workspace]
-members = [".", "crates/bevy_arc_pf2e", "crates/arc_studio_app", "crates/quillshade"]
+members = [".", "crates/bevy_arc_pf2e", "crates/bevy_arc_rts", "crates/arc_studio_app", "crates/quillshade"]
 exclude = ["vendor/bevy_noodle"]
-default-members = [".", "crates/bevy_arc_pf2e", "crates/arc_studio_app"]
+default-members = [".", "crates/bevy_arc_pf2e", "crates/bevy_arc_rts", "crates/arc_studio_app"]
 
 [package]
 name = "bevy_arc_studio"
@@ -21,7 +21,7 @@ bevy = { version = "0.20.0", features = [
     "file_watcher",
 ] }
 bevy_egui = "0.43.1"
-bevy_brp_extras = "0.23.0" # CLAUDE.md pinned 0.20.0, but 0.20.x targets Bevy 0.19; 0.23 targets Bevy 0.20
+bevy_brp_extras = "0.23.0" # 0.23 targets Bevy 0.20
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 noise = "0.9"

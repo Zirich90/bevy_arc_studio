@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "bevy-brp": {
-      "command": "C:\\Users\\zirich\\.cargo\\bin\\bevy_brp_mcp.exe",
+      "command": "bevy_brp_mcp",
       "args": []
     }
   }

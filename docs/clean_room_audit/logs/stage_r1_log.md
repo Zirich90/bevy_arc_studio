@@ -1,0 +1,21 @@
+# R1 — Epsilon RTS pilot
+
+- Дата: 2026-11-13, UTC; рабочая ветка main, без commit/push.
+- Scope: отдельный модуль по образцу PF2e; собственные placeholder-меши, без ассетов Mental Omega/EA.
+- Файлы: crates/bevy_arc_rts/{Cargo.toml,src/*.rs}, modules/rts/{module.json,units/*.ron}, workspace/app manifests и main.rs.
+- Ядро: src/arc_core.rs — нулевые радиусы без NaN; src/camera.rs — CameraInputLock.
+- cargo check --message-format=short -q: PASS; cargo test --message-format=short -q: 188 PASS, 1 doctest ignored, включая 11 RTS-тестов.
+- cargo build -q --message-format=short -p arc_studio_app --bin bevy_arc_studio: PASS; git diff --check: PASS.
+- BRP: кнопки Disable PF2e / Start RTS map PASS; 13 объектов, кредиты 5000; повторный старт и старт с PF2e отклоняются без замены мира.
+- Native input: клик выбирает 1 юнит, рамка — 3, оба Control+A — 4 мобильных; ПКМ даёт 4 общих MoveActor; миникарта меняет pivot.
+- BRP rts.move_selected: формация около (-35,-35), позиции XZ (-36.31,-36.32), (-33.72,-36.32), (-36.33,-33.72), (-33.70,-33.70).
+- Pause: приказ отклоняется, таймер оставался 01:46 на двух снимках; Resume сохраняет pivot/distance. Финальный HUD скрывается в Pause, не перекрывая редактор.
+- Stop: восстановлены spec seed=1337/size=256, камера и кредиты 0; прежний Initiate сохранён с тем же entity/Transform/Visibility; арена удалена.
+- Деактивация RTS выполняет Stop/rollback; обычный Play при активном RTS не показывает его HUD и не забирает ввод.
+- Финальные снимки просмотрены: docs/screenshots/stage_r1_final.png, stage_r1_selected.png, stage_r1_formation.png, stage_r1_pause_final.png.
+- Дополнительные снимки просмотрены: stage_r1_start.png, stage_r1_pf2e_guard.png, stage_r1_generic_play.png; ранние stage_r1_play/paused показывают исправленные наложения.
+- Журнал: docs/bug_hunt.md, BUG-001–017; открыты scene-load потеря при отсутствующем RON, цвет faction override, зажатый UI-черновик, общий ActiveActor и отдельный Vulkan surface crash.
+- Не проверены: полный scene save/load roundtrip, поздняя ошибка spawn после preflight, все разрешения/DPI и длительный GPU soak; R2–R4 не реализованы.
+- Graphify-кэш не содержит RTS и устарел для ядра; выводы сверены с текущими исходниками, перестройка/внешняя передача не выполнялись.
+- Вердикт: технический PASS для R1 map/control/вёрстки HUD/rollback, не для полной игры или надёжности scene IO; runtime на момент проверки Playing, PID 18404, BRP 15702, target/ed_full.log без WARN/ERROR.
+- Коррекция владельца 2026-11-13: визуал отвергнут как набросок, а не перенос Mental Omega в 3D с качеством C&C3. Художественная приёмка НЕ пройдена; перед R2 требуется полноценный проход по моделям/материалам/окружению.

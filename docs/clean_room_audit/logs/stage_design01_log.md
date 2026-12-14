@@ -1,0 +1,18 @@
+# DESIGN-01 · 2026-12-05 11:23 UTC · PASS
+- Сверка с ArcStudio_01_Classic_Studio.png, ArcStudio_02_Focus_Mode.png и ArcStudio_03_Smart_Workspaces.png.
+- src/ui.rs — цвета шапки #171D21, панелей #222A2E, кнопок #303B40, активного фона #176E65. Общие шрифты и интервалы.
+- Общий фон кнопок с пиктограммами и подписями, видимый фокус, компактный вариант для узких панелей.
+- src/ui/icons.rs — толщина штрихов, стрелки Move, кисть, размеры пиктограмм. src/ui_toolbar.rs — текстовый знак, меню и транспорт.
+- src/ui_outliner.rs — контрастный текст основного выделения. Компоновка трёх режимов сохранена.
+- cargo check --workspace --tests PASS. cargo test -p bevy_arc_studio --lib PASS, 205/205. Сборка arc_studio_app PASS.
+- Три новых теста охватывают палитру и прозрачность, контраст, размеры и клики в egui.
+- BRP 15756, Bevy Vulkan, 1705 объектов. Снимки brp_extras/screenshot просмотрены вручную.
+- docs/screenshots/stage_design01_classic.png, docs/screenshots/stage_design01_focus.png, docs/screenshots/stage_design01_smart.png — EN 1600×900.
+- docs/screenshots/stage_design01_ru.png, docs/screenshots/stage_design01_selection.png — RU 1600×900, выбор камыша и трансформация.
+- docs/screenshots/stage_design01_small.png, docs/screenshots/stage_design01_ru_small.png — EN и RU 1280×720.
+- Нажатие Play → F6 → Shift+F5, состояние Edit восстановлено, scene_dirty=false. Wayland сообщил об ограничении перемещения системного курсора при BRP.
+- Graphify содержит apply_style и toolbar, без новых узлов icons. SHA-256 src/ui.rs 8ebea63b4abee0e8ea249d300aa726c6573a7d1aaced928e75826a722c84b916
+- src/ui/icons.rs 2983e10537b8eacc724722e28837b2bd669efa80e4da967d047b2dbbc60cdb85
+- src/ui_toolbar.rs 6489aaa93f6e27e96dc56c076665b7aac93b2f91b9e0ada11e875b57d9abfabf
+- src/ui_outliner.rs 2310517f7e00548d91e8c481744405e3b7c7a60951a7264a92f734a9030164a8
+- BRP завершён. R2 без изменений. Дальнейшая компоновка Classic относится к DESIGN-02.

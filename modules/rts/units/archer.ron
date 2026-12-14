@@ -1,0 +1,13 @@
+(
+    name: "Archer",
+    kind: Infantry,
+    faction: Epsilon,
+    hp: 90.0,
+    speed: 4.2,
+    radius: 0.45,
+    cost: 300,
+    build_time: 5.0,
+    weapon: Some((range: 20.0, damage: 18.0, cooldown: 1.2)),
+    color: (0.48, 0.26, 0.72),
+    scale: 1.0,
+)

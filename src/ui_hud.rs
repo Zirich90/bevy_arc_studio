@@ -7,13 +7,18 @@ use crate::arc_core::*;
 use crate::mcp_commands::StudioCommand as Cmd;
 use crate::ui::*;
 
+fn focus_dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(9.), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4., color);
+}
+
 pub fn draw(ui: &mut egui::Ui, d: &UiData) {
     let fps = d.diag.get(&FrameTimeDiagnosticsPlugin::FPS).and_then(|x| x.smoothed()).unwrap_or(0.0);
     let ms = d.diag.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).and_then(|x| x.smoothed()).unwrap_or(0.0);
     let ents = d.diag.get(&EntityCountDiagnosticsPlugin::ENTITY_COUNT).and_then(|x| x.value()).unwrap_or(0.0);
     let props = d.objs.iter().count();
     let lights = d.light_count.iter().count();
-    ui.weak(egui::RichText::new(format!("{fps:.0} FPS  MS {ms:.1}")).monospace().size(11.5))
+    ui.weak(egui::RichText::new(format!("{fps:.0} FPS · {ms:.1} {}", i18n::tr("ms", "мс"))).monospace().size(12.5))
         .on_hover_text(format!("{ents:.0} {} · {props} {} · {lights} {}", i18n::tr("entities", "сущностей"), i18n::tr("props", "объектов"), i18n::tr("lights", "источников света")));
 }
 
@@ -23,38 +28,46 @@ pub fn status_bar(ui: &mut egui::Ui, d: &UiData) {
     let frame = egui::Frame::new().fill(CHROME_BG).stroke(egui::Stroke::new(1.0, BORDER)).inner_margin(egui::Margin::symmetric(10, 3));
     egui::Panel::bottom("status_bar").frame(frame).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("●").size(8.0).color(TEAL));
-            let weak = |t: String| egui::RichText::new(t).size(11.5);
-            match d.layout.active() {
-                crate::ui::layout::Layout::Focus => {
-                    ui.weak(weak(tr("FOCUS MODE", "РЕЖИМ ФОКУСА").into()));
-                    ui.weak(weak("•".into()));
-                    let tool = d.reg.tools().into_iter().find(|t| t.id == d.studio.tool).map(|t| crate::ui::i18n::label(t.label).to_string()).unwrap_or_else(|| tr("Select", "Выбор").into());
-                    ui.weak(weak(format!("{} {}", tr("Tool:", "Инструмент:"), tool)));
-                    ui.weak(weak("•".into()));
-                    ui.weak(weak("Ctrl+Shift+2".into()));
-                }
-                crate::ui::layout::Layout::Smart => {
-                    ui.weak(weak(tr("SMART WORKSPACES", "СМАРТ-ПРОСТРАНСТВА").into()));
-                    ui.weak(weak("•".into()));
-                    ui.weak(weak(crate::ui::layout::workspace_label(d.layout.workspace()).into()));
-                    ui.weak(weak("•".into()));
-                    ui.weak(weak("Ctrl+Shift+3".into()));
-                }
-                crate::ui::layout::Layout::Classic => {
-                    let name = std::path::Path::new(&d.studio.scene_path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| tr("Untitled scene", "Безымянная сцена").into());
-                    ui.weak(weak(format!("{} {}", tr("Scene:", "Сцена:"), name)));
-                    ui.weak(weak("•".into()));
-                    ui.weak(weak(format!("{} {}", d.objs.iter().count(), tr("objects", "объектов"))));
-                    if !d.studio.status.is_empty() {
-                        ui.weak(weak("•".into()));
-                        ui.weak(weak(crate::ui::i18n::shown(&d.studio.status).to_string()));
-                    }
-                }
+            if d.layout.active() == layout::Layout::Focus && ui.available_width() > 880. {
+                focus_dot(ui, TEAL);
+                ui.weak(tr("FOCUS MODE", "РЕЖИМ ФОКУСА"));
+                ui.separator();
+                if let Some(tool) = d.reg.tool(&d.studio.tool) { ui.label(i18n::label(tool.label)); }
+                ui.weak("Ctrl+Shift+2");
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                draw(ui, d);
-            });
+            if let Some(workspace) = d.layout.context().filter(|_| ui.available_width() > 980.) {
+                focus_dot(ui, TEAL);
+                ui.weak("SMART WORKSPACES");
+                ui.separator();
+                ui.label(layout::workspace_label(workspace));
+                ui.weak("Ctrl+Shift+3");
+            }
+            let dirty = d.studio.scene_dirty;
+            let scene = std::path::Path::new(&d.studio.scene_path).file_name().and_then(|s|s.to_str())
+                .unwrap_or(tr("Untitled scene", "Безымянная сцена"));
+            let name = format!("{}{}", scene, if dirty { " *" } else { "" });
+            let w = ui.available_width();
+            let color = if dirty { AMBER } else { TEXT };
+            ui.add_sized([(w * 0.24).min(270.), 20.], egui::Label::new(egui::RichText::new(name).color(color).strong()).truncate())
+                .on_hover_text(&d.studio.scene_path);
+            if w >= 700. {
+                ui.colored_label(MUTED,format!("{}: {}",tr("Objects","Объекты"), d.objs.iter().count()));
+            }
+            let raw = d.studio.status.as_str();
+            let (message, detail, color) = if !d.recovery.error.is_empty() {
+                (tr("Recovery error","Ошибка восстановления"), d.recovery.error.as_str(), AMBER)
+            } else if raw.starts_with("ERR ") {
+                (i18n::feedback(raw, i18n::get()), raw, AMBER)
+            } else if dirty && d.recovery.up_to_date(&d.studio) {
+                (tr("Autosaved","Автокопия создана"),tr("Ctrl+S saves the original","Ctrl+S сохранит исходный файл"),TEAL)
+            } else if dirty && (raw.starts_with("saved ") || raw.starts_with("loaded ") || raw.is_empty()) {
+                (tr("Unsaved changes","Есть изменения"),tr("Save scene (Ctrl+S)","Сохранить сцену (Ctrl+S)"),AMBER)
+            } else {
+                (i18n::feedback(raw, i18n::get()),raw,MUTED)
+            };
+            let space = (ui.available_width() - 165.).max(30.);
+            ui.add_sized([space,20.], egui::Label::new(egui::RichText::new(message).color(color)).truncate()).on_hover_text(detail);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| draw(ui,d));
         });
     });
 }
@@ -64,19 +77,50 @@ pub(crate) fn viewport_chips(ui: &mut egui::Ui, d: &mut UiData) {
     use crate::ui::i18n::tr;
     use crate::ui::icons::{self, Icon};
     let focus = d.layout.active() == crate::ui::layout::Layout::Focus;
-    let bottom = if focus { if d.studio.show_stats { 40.0 } else { 16.0 } } else { 34.0 };
+    let terrain = d.layout.context() == Some(layout::Workspace::Terrain);
+    let brushing = terrain && d.studio.tool == crate::world_environment::TOOL_TERRAIN_BRUSH;
+    let screen = ui.ctx().viewport_rect();
+    let viewport = ui.available_rect_before_wrap();
+    let bottom = screen.bottom() - viewport.bottom() + if focus { if viewport.width() < 740. { 76. } else { 20. } } else { 10. };
+    let left = viewport.left() - screen.left() + if focus && viewport.width() >= 1450. { 80. } else { 10. };
+    let right = screen.right() - viewport.right() + 10.0;
     let frame = || egui::Frame::new().fill(CHROME_BG).stroke(egui::Stroke::new(1.0, BORDER)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 4));
-    egui::Area::new(egui::Id::new("chip_perspective")).anchor(egui::Align2::LEFT_BOTTOM, [10.0, -bottom]).show(ui.ctx(), |ui| {
+    egui::Area::new(egui::Id::new("chip_perspective")).anchor(egui::Align2::LEFT_BOTTOM, [left, -bottom]).show(ui.ctx(), |ui| {
         frame().show(ui, |ui| {
             ui.horizontal(|ui| {
-                icons::paint(ui, Icon::Cube, 13.0, TEXT);
-                ui.weak(egui::RichText::new(tr("Perspective", "Перспектива")).size(11.5));
+                icons::paint(ui, if brushing { Icon::Brush } else { Icon::Cube }, 14., TEXT);
+                if brushing && viewport.width() > 450. {
+                    ui.label(format!("{} / {}", tr("Terrain brush", "Кисть рельефа"), i18n::label(d.brush.kind.label())));
+                } else if viewport.width() > 410. {
+                    ui.colored_label(TEXT,egui::RichText::new(tr("Perspective", "Перспектива")).size(12.5));
+                }
+                if !d.studio.mode.in_session() {
+                    ui.separator();
+                    let hint = if d.assets.placing.is_some() && d.assets.dragging {
+                        tr("Release to drop · Esc to cancel", "Отпустите для установки · Esc отменить")
+                    } else {
+                        guide::hint(d.assets.placing.is_some(), d.sel.primary.is_some(), d.studio.scene_dirty)
+                    };
+                    if ui.selectable_label(d.guide.open(), egui::RichText::new("F1").color(TEAL))
+                        .on_hover_text(tr("Quick tour and shortcuts", "Обучение и горячие клавиши")).clicked() {
+                        d.guide.toggle();
+                    }
+                    if !focus && (!terrain || d.assets.placing.is_some()) && viewport.width() > 680. {
+                        ui.weak(egui::RichText::new(hint).size(12.5));
+                    }
+                }
             });
         });
     });
-    egui::Area::new(egui::Id::new("chip_viewport_right")).anchor(egui::Align2::RIGHT_BOTTOM, [-10.0, -bottom]).show(ui.ctx(), |ui| {
+    egui::Area::new(egui::Id::new("chip_viewport_right")).anchor(egui::Align2::RIGHT_BOTTOM, [-right, -bottom]).show(ui.ctx(), |ui| {
         frame().show(ui, |ui| {
-            if focus {
+            if terrain {
+                ui.horizontal(|ui| {
+                    icons::paint(ui, Icon::Mountain, 15., TEXT);
+                    let height = d.brush.hover.filter(|_| brushing).map_or(d.spec.base_height, |h| h.y);
+                    ui.label(format!("{} {height:.1}", tr("Height", "Высота")));
+                });
+            } else if focus {
                 let cam = match d.studio.cam_style {
                     crate::studio::CamStyle::Orbit => tr("Orbit Cam", "Орбитальная"),
                     crate::studio::CamStyle::Fly => tr("Fly Cam", "Свободная"),
@@ -97,19 +141,19 @@ pub(crate) fn viewport_chips(ui: &mut egui::Ui, d: &mut UiData) {
             } else {
                 ui.horizontal(|ui| {
                     icons::paint(ui, Icon::Sun, 13.0, TEXT);
-                    ui.weak(egui::RichText::new(hhmm(d.spec.time_of_day)).monospace().size(11.5));
+                    ui.weak(egui::RichText::new(hhmm(d.spec.time_of_day)).monospace().size(12.5));
                 });
             }
         });
     });
     if focus && d.studio.tool == "terrain_brush" {
-        egui::Area::new(egui::Id::new("chip_brush_active")).anchor(egui::Align2::LEFT_TOP, [58.0, d.studio.toolbar_h + 12.0]).show(ui.ctx(), |ui| {
+        egui::Area::new(egui::Id::new("chip_brush_active")).anchor(egui::Align2::LEFT_TOP, [viewport.left() - screen.left() + 100., viewport.top() - screen.top() + 24.]).show(ui.ctx(), |ui| {
             frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     icons::paint(ui, Icon::Brush, 13.0, TEXT);
-                    ui.weak(egui::RichText::new(tr("Terrain brush", "Кисть рельефа")).size(11.5));
-                    ui.label(egui::RichText::new("●").size(8.0).color(TEAL));
-                    ui.weak(egui::RichText::new(tr("Active", "Активна")).size(11.5));
+                    ui.weak(egui::RichText::new(tr("Terrain brush", "Кисть рельефа")).size(14.));
+                    focus_dot(ui, TEAL);
+                    ui.weak(egui::RichText::new(tr("Active", "Активна")).size(14.));
                 });
             });
         });
@@ -143,7 +187,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, d: &mut UiData) {
     });
     let mut t = d.spec.time_of_day;
     ui.spacing_mut().slider_width = 292.0;
-    let r = ui.add(egui::Slider::new(&mut t, 0.0..=24.0).show_value(false));
+    let r = studio_slider(ui, egui::Slider::new(&mut t, 0.0..=24.0).show_value(false));
     let mut ev = Ev::default();
     ev.note(&r);
     let mut next = (*d.spec).clone();

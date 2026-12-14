@@ -116,6 +116,23 @@ pub enum CompAction {
 /// Components that define the object itself; they have no `[×]`.
 const PROTECTED: &[&str] = &["SceneObject", "UserProp"];
 
+pub(crate) fn add_menu(ui: &mut egui::Ui, view: &ReflectView, reg: &EditorRegistry) -> Option<CompAction> {
+    let mut action = None;
+    ui.menu_button(tr("+ Add Component", "+ Добавить компонент"), |ui| {
+        let missing: Vec<_> = reg.scene_components().iter().filter(|c| !view.comps.iter().any(|v| v.type_id == c.type_id)).collect();
+        if missing.is_empty() {
+            ui.weak(tr("all registered components present", "все зарегистрированные компоненты на месте"));
+        }
+        for c in missing {
+            if ui.button(&c.name).clicked() {
+                action = Some(CompAction::Add(c.name.clone()));
+                ui.close();
+            }
+        }
+    });
+    action
+}
+
 pub fn draw(ui: &mut egui::Ui, view: &mut ReflectView, edits: &mut ReflectEdits, reg: &EditorRegistry, filter: &str) -> Option<CompAction> {
     let e = view.entity?;
     let mut action = None;
@@ -123,18 +140,7 @@ pub fn draw(ui: &mut egui::Ui, view: &mut ReflectView, edits: &mut ReflectEdits,
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(tr("Components", "Компоненты")).strong().color(TEAL));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.menu_button(tr("+ Add Component", "+ Добавить компонент"), |ui| {
-                let missing: Vec<_> = reg.scene_components().iter().filter(|c| !view.comps.iter().any(|v| v.type_id == c.type_id)).collect();
-                if missing.is_empty() {
-                    ui.weak(tr("all registered components present", "все зарегистрированные компоненты на месте"));
-                }
-                for c in missing {
-                    if ui.button(&c.name).clicked() {
-                        action = Some(CompAction::Add(c.name.clone()));
-                        ui.close();
-                    }
-                }
-            });
+            action = add_menu(ui, view, reg);
         });
     });
     for c in view.comps.iter_mut() {

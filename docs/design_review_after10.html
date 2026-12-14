@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ArcStudio · Сверка после DESIGN-10</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;background:#101619;color:#e6eceb;font:15px/1.5 system-ui;max-width:1660px;padding:22px 3vw 50px}
+header,nav,footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px}header,footer{justify-content:space-between}
+b,a{color:#14c7b3}h1{font-size:21px;margin:0;font-weight:550}small,p{color:#b6c7c7}nav{margin:20px 0 12px}
+button,select{background:#222a2e;color:inherit;font:inherit;border:1px solid #38464b;border-radius:6px;padding:7px 13px;cursor:pointer}
+button[aria-pressed=true]{background:#176e65;color:white}button:hover,select:hover{border-color:#14c7b3}
+select{margin-left:auto}figure{position:relative;aspect-ratio:16/9;margin:0;outline:1px solid #38464b;--x:50%}
+img{width:100%;position:absolute;inset:0}#before{clip-path:inset(0 calc(100% - var(--x)) 0 0)}
+i{position:absolute;left:var(--x);top:0;bottom:0;width:2px;background:#14c7b3;pointer-events:none}
+i:after{content:'↔';position:absolute;top:50%;transform:translate(-50%,-50%);background:#14c7b3;color:#101619;font:700 22px/36px system-ui;text-align:center;width:36px;border-radius:50%}
+input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize}figure:focus-within{outline:2px solid #14c7b3}
+footer{margin:12px 0}article{background:#222a2e;padding:16px 20px;border-radius:8px}p{margin:8px 0 0}
+</style>
+<header><h1><b>ARC</b> STUDIO　/　Сверка после DESIGN-10</h1><small>5 декабря 2026 · Bevy BRP · 1600 × 900</small></header>
+<nav><button aria-pressed="true">Classic Studio</button><button aria-pressed="false">Focus Mode</button><button aria-pressed="false">Smart Workspaces</button>
+<select aria-label="Слева"><option>Слева — оригинал</option><option>Слева — после DESIGN-07</option></select></nav>
+<figure><img id="after" alt="После DESIGN-10"><img id="before" alt="Исходный вариант"><i></i>
+<input type="range" aria-label="Доля исходного варианта" min="0" max="100" value="50"></figure>
+<footer><a id="left">Оригинал</a><small>Перетащите границу или используйте клавиши со стрелками</small><a id="right">После DESIGN-10</a><a id="idle" href="screenshots/stage_review10_smart_idle.png" hidden>До включения кисти</a></footer>
+<article><b id="priority"></b><p id="note"></p></article>
+<article style="margin-top:12px"><b>Что доработать в первую очередь</b>
+<p>1. В Smart перенести завершение кисти в строку заголовка и собрать вторичные настройки вместе. При 1600 × 900 оставить «Растительность» видимой.</p>
+<p>2. В Classic показывать свойства по типу выделенного объекта. Сохранить доступ к общим действиям и полному каталогу.</p>
+<p>3. Во всех режимах усилить начертание заголовков, привести подписи к единому регистру и сделать названия карточек понятнее. В Focus уточнить отступы без увеличения бегунков.</p></article>
+<p>Сравнивайте панели и элементы управления. Камера, освещение, состав сцены и значения параметров отличаются. В выпадающем списке можно выбрать кадры после DESIGN-07. Чтобы увидеть весь текущий кадр, сдвиньте границу до левого края.</p>
+<script>
+const modes=[
+ ['classic','01_Classic_Studio','Classic Studio · Вернуть контекст выделенного объекта','Ширина инспектора уменьшилась с 348 до 312 пикселей, верхняя панель выросла с 99 до 112. В оригинале у камыша сразу видны плотность и высота. Сейчас после трансформации идут общие действия. Следует разделить свойства выбранного куста и параметры генерации всей сцены. В каталоге видны новые миниатюры, но первые четыре позиции занимает RTS.'],
+ ['focus','02_Focus_Mode','Focus Mode · Выровнять строки кисти','Панель кисти теперь около 416 × 412 пикселей при ориентире 415 × 417. Шаг строк около 40 вместо 44 пикселей. Дорожки начинаются примерно на 8 пикселей левее. Диаметр бегунков уже близок к образцу. В заголовке поиск и закрепление выглядят столь же заметно, как закрытие.'],
+ ['smart','03_Smart_Workspaces','Smart Workspaces · Освободить место в инспекторе','Подборка ландшафта теперь начинается с природных объектов. В макете видны растительность и дополнительные настройки. Жёсткость, выход из кисти и ещё один раскрывающийся блок вытесняют нижние разделы. Сравните с отдельным кадром до включения кисти.']
+];
+const el=s=>document.querySelector(s),buttons=[...document.querySelectorAll('button')];
+let current=0;
+function show(index){
+ current=index;
+ const [id,file,title,note]=modes[index],old=el('select').selectedIndex===1;
+ const ref=old?'screenshots/stage_design_review_'+id+'.png':'../ArcStudio_'+file+'.png';
+ const capture='screenshots/stage_review10_'+id;
+ el('#before').src=el('#left').href=ref;
+ el('#left').textContent=old?'После DESIGN-07':'Оригинал';
+ el('#after').src=el('#right').href=capture+'.png';
+ el('#idle').hidden=id!=='smart';
+ el('#priority').textContent=title;el('#note').textContent=note;
+ buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===current));
+}
+buttons.forEach((b,i)=>b.onclick=()=>show(i));el('select').onchange=()=>show(current);
+el('input').oninput=e=>el('figure').style.setProperty('--x',e.target.value+'%');show(0);
+</script>
+</html>

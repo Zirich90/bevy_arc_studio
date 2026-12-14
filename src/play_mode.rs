@@ -49,6 +49,7 @@ pub struct PlayModeSnapshot {
     graph: Option<crate::arc_core::StudioGraph>,
     water: Option<crate::water::WaterBodies>,
     surfaces: Option<crate::terrain_surfaces::TerrainSurfaces>,
+    scatter_scales: Option<crate::props::ScatterScales>,
     environment: Option<crate::environment::Environment>,
     simulation: Option<crate::simulation::SimulationState>,
     world_hist: Option<UndoHistory<WorldSpec>>,
@@ -95,6 +96,7 @@ pub fn capture(w: &mut World) {
         heights,
         graph: w.get_resource::<crate::arc_core::StudioGraph>().cloned(),
         water: w.get_resource::<crate::water::WaterBodies>().cloned(),
+        scatter_scales: w.get_resource::<crate::props::ScatterScales>().cloned(),
         surfaces: w.get_resource::<crate::terrain_surfaces::TerrainSurfaces>().cloned(),
         environment: w.get_resource::<crate::environment::Environment>().cloned(),
         simulation: w.get_resource::<crate::simulation::SimulationState>().cloned(),
@@ -125,6 +127,7 @@ pub fn restore(w: &mut World) -> String {
     let known: HashSet<Entity> = s.ents.iter().map(|e| e.entity).collect();
     if let Some(graph) = s.graph.take() { w.insert_resource(graph); }
     if let Some(water) = s.water.take() { w.insert_resource(water); }
+    if let Some(scales) = s.scatter_scales.take() { w.insert_resource(scales); }
     if let Some(surfaces) = s.surfaces.take() { w.insert_resource(surfaces); }
     if let Some(environment) = s.environment.take() { w.insert_resource(environment); }
     if let Some(simulation) = s.simulation.take() { w.insert_resource(simulation); }

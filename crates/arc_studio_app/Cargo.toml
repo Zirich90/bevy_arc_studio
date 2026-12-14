@@ -18,3 +18,4 @@ path = "src/bin/showcase.rs"
 bevy = { version = "0.20.0", features = ["dynamic_linking"] }
 bevy_arc_studio = { path = "../.." }
 bevy_arc_pf2e = { path = "../bevy_arc_pf2e" }
+bevy_arc_rts = { path = "../bevy_arc_rts" }

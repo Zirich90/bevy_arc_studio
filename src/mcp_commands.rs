@@ -216,6 +216,8 @@ struct SceneFile {
     spec: WorldSpec,
     heights: Vec<f32>,
     objects: Vec<SavedObject>,
+    #[serde(default)]
+    scatter_scales: crate::props::ScatterScales,
 }
 
 pub struct McpCommandsPlugin;
@@ -244,6 +246,7 @@ fn queue_world_cmd(commands: &mut Commands, op: &'static str, f: impl FnOnce(&mu
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct Extra<'w, 's> {
+    scales: Option<Res<'w, crate::props::ScatterScales>>,
     gz: ResMut<'w, GizmoState>,
     req: ResMut<'w, HistoryRequest>,
     results: ResMut<'w, CommandResults>,
@@ -306,12 +309,19 @@ pub fn execute_commands(
     users: Query<(Entity, &Transform, &UserProp), Without<Deleted>>,
     mut spawner: Spawner,
 ) {
-    if queue.commands.is_empty() {
-        return;
-    }
+    // A confirmation authorizes exactly one UI action, never the rest of a BRP batch.
+    let approved = if matches!(studio.file.ready, Some(crate::scene_file::Next::Command(_))) {
+        studio.file.ready.take().and_then(|action| match action {
+            crate::scene_file::Next::Command(cmd) => Some(cmd),
+            _ => None,
+        })
+    } else { None };
+    if queue.commands.is_empty() && approved.is_none() { return; }
     let cmds = std::mem::take(&mut queue.commands);
-    for c in cmds {
+    for (c, confirmed) in approved.into_iter().map(|c| (c, true)).chain(cmds.into_iter().map(|c| (c, false))) {
+        let protected = !confirmed && studio.scene_dirty && !studio.mode.in_session();
         let res: Result<String, String> = (|| match c.clone() {
+            StudioCommand::ApplyPreset(_) if protected => Err("Unsaved changes: save the scene before applying a preset".into()),
             StudioCommand::ApplyPreset(p) => {
                 let next = apply_preset(&spec, p);
                 wh.record(format!("Preset {p:?}"), spec.clone(), next.clone());
@@ -676,7 +686,8 @@ pub fn execute_commands(
                 Ok("save queued (reflect scene)".into())
             }
             StudioCommand::LoadScene { path } if is_reflect_path(&path) => {
-                spawner.commands.queue(move |w: &mut World| w.resource_mut::<SceneIoQueue>().0.push(SceneIo::Load(path)));
+                let request = if confirmed { SceneIo::LoadConfirmed(path) } else { SceneIo::Load(path) };
+                spawner.commands.queue(move |w: &mut World| w.resource_mut::<SceneIoQueue>().0.push(request));
                 Ok("load queued (reflect scene)".into())
             }
             StudioCommand::SaveScene { path } => {
@@ -684,7 +695,7 @@ pub fn execute_commands(
                     .iter()
                     .map(|(_, tf, u)| SavedObject { kind: u.kind.clone(), translation: tf.translation.to_array(), rotation: tf.rotation.to_array(), scale: tf.scale.to_array() })
                     .collect();
-                let file = SceneFile { version: 1, spec: spec.clone(), heights: grid.0.heights.clone(), objects };
+                let file = SceneFile { version: 1, spec: spec.clone(), heights: grid.0.heights.clone(), objects, scatter_scales: extra.scales.as_deref().cloned().unwrap_or_default() };
                 if let Some(dir) = std::path::Path::new(&path).parent() {
                     let _ = std::fs::create_dir_all(dir);
                 }
@@ -695,24 +706,32 @@ pub fn execute_commands(
             StudioCommand::LoadScene { path } => {
                 let json = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
                 let file: SceneFile = serde_json::from_str(&json).map_err(|e| format!("{path}: {e}"))?;
+                let prepared = file.objects.iter().map(|o| spawner.prepare(&o.kind))
+                    .collect::<Result<Vec<_>, _>>().map_err(|e| format!("{path}: {e}"))?;
+                if protected { return Err("Unsaved changes: save the scene before loading".into()); }
                 for (e, ..) in &users {
                     spawner.commands.entity(e).despawn();
                 }
                 sel.clear();
+                spawner.commands.insert_resource(file.scatter_scales);
                 *spec = file.spec;
                 spec.sanitize();
                 pending.0 = Some(file.heights);
                 let n = file.objects.len();
-                for o in file.objects {
+                for (o, spawn) in file.objects.into_iter().zip(prepared) {
                     let pos = Vec3::from(o.translation);
                     let yaw = Quat::from_array(o.rotation).to_euler(EulerRot::YXZ).0;
-                    if let Some((e, _)) = spawner.spawn(&grid.0, &spec, &o.kind, pos.x, pos.z, yaw) {
-                        spawner.commands.entity(e).insert(Transform { translation: pos, rotation: Quat::from_array(o.rotation), scale: Vec3::from(o.scale) });
-                    }
+                    let (e, _) = spawner.spawn_prepared(&grid.0, &spec, &o.kind, pos.x, pos.z, yaw, spawn);
+                    spawner.commands.entity(e).insert(Transform { translation: pos, rotation: Quat::from_array(o.rotation), scale: Vec3::from_array(o.scale) });
                 }
                 Ok(format!("loaded {path} ({n} objects)"))
             }
         })();
+        match &c {
+            StudioCommand::SaveScene { path } if !is_reflect_path(path) => studio.finish_io(path, true, res.is_ok()),
+            StudioCommand::LoadScene { path } if !is_reflect_path(path) => studio.finish_io(path, false, res.is_ok()),
+            _ => {}
+        }
         if matches!(&res, Ok(s) if s == DEFERRED) {
             continue;
         }

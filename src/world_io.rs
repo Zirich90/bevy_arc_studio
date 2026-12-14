@@ -8,6 +8,7 @@ use std::any::TypeId;
 
 use bevy::asset::AssetServer;
 use bevy::ecs::reflect::{AppTypeRegistry, ReflectComponent};
+use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use bevy::reflect::{FromReflect, GetTypeRegistration, PartialReflect, TypeRegistry};
 use bevy::world_serialization::serde::{DynamicWorldSerializer, WorldDeserializer};
@@ -16,7 +17,7 @@ use serde::de::DeserializeSeed;
 
 use crate::arc_core::*;
 use crate::mcp_commands::StudioCommandQueue;
-use crate::props::UserProp;
+use crate::props::{PreparedSpawn, UserProp};
 use crate::selection::{Deleted, EditorSelection};
 use crate::studio::{Spawner, StudioState};
 use crate::terrain_render::{PendingHeights, TerrainGrid};
@@ -39,7 +40,9 @@ impl Default for SceneMeta {
 
 /// Version recorded in a loaded scene (2 when the file predates `SceneMeta`); rejects scenes from a newer editor.
 pub fn scene_version(dw: &DynamicWorld) -> Result<u32, String> {
-    let v = dw.resources.iter().find_map(|r| SceneMeta::from_reflect(r.as_ref())).map_or(2, |m| m.version);
+    // FromReflect is structural. StudioGraph also has a version field.
+    let v = dw.resources.iter().find(|r| r.represents::<SceneMeta>())
+        .and_then(|r| SceneMeta::from_reflect(r.as_ref())).map_or(2, |m| m.version);
     if v > SCENE_FORMAT_VERSION {
         return Err(format!("scene format v{v} is newer than this editor (v{SCENE_FORMAT_VERSION})"));
     }
@@ -90,6 +93,9 @@ impl SceneComponentAppExt for App {
 pub enum SceneIo {
     Save(String),
     Load(String),
+    LoadConfirmed(String),
+    LoadProject(String),
+    Switch(String),
 }
 
 #[derive(Resource, Default)]
@@ -109,6 +115,7 @@ impl Plugin for WorldIoPlugin {
             .init_resource::<UnitScale>()
             .register_type::<SceneMeta>()
             .init_resource::<SceneMeta>()
+            .add_systems(PostUpdate, crate::scene_file::track_changes)
             .add_systems(Update, (save_scene, load_scene).chain().after(crate::mcp_commands::execute_commands));
     }
 }
@@ -140,7 +147,7 @@ pub fn build_dynamic_world(world: &World, entities: impl Iterator<Item = Entity>
     let filter = component_filter(world.resource::<SceneComponentRegistry>());
     DynamicWorldBuilder::from_world(world, &registry)
         .with_component_filter(filter)
-        .with_resource_filter(WorldFilter::deny_all().allow::<WorldSpec>().allow::<UnitScale>().allow::<SceneMeta>().allow::<crate::water::WaterBodies>().allow::<crate::terrain_surfaces::TerrainSurfaces>().allow::<crate::environment::Environment>().allow::<crate::simulation::SimulationState>().allow::<StudioGraph>())
+        .with_resource_filter(WorldFilter::deny_all().allow::<WorldSpec>().allow::<UnitScale>().allow::<SceneMeta>().allow::<crate::props::ScatterScales>().allow::<crate::water::WaterBodies>().allow::<crate::terrain_surfaces::TerrainSurfaces>().allow::<crate::environment::Environment>().allow::<crate::simulation::SimulationState>().allow::<StudioGraph>())
         .extract_entities(entities)
         .remove_empty_entities()
         .extract_resources()
@@ -161,6 +168,49 @@ fn report(queue: &mut StudioCommandQueue, studio: &mut StudioState, line: String
     queue.log.push(line);
 }
 
+// Stage both files beside their destinations. A failed height write must not
+// truncate the previous JSON; restore the old heights if publishing JSON fails.
+fn write_scene_pair(path: &str, json: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::fs;
+    let heights = heights_path(path);
+    let suffix = format!(".{:016x}.tmp", rand::random::<u64>());
+    let staged = format!("{path}{suffix}");
+    let grid = format!("{heights}{suffix}");
+    let backup = format!("{grid}.bak");
+    let write = || -> std::io::Result<()> {
+        fs::write(&staged, json)?;
+        fs::write(&grid, bytes)?;
+        let previous = std::path::Path::new(&heights).is_file();
+        if previous { fs::rename(&heights, &backup)?; }
+        if let Err(err) = fs::rename(&grid, &heights).and_then(|_| fs::rename(&staged, path)) {
+            if previous {
+                fs::rename(&backup, &heights)?;
+            } else if !std::path::Path::new(&grid).exists() {
+                fs::remove_file(&heights)?;
+            }
+            return Err(err);
+        }
+        if previous { let _ = fs::remove_file(&backup); }
+        Ok(())
+    };
+    write().map_err(|e| {
+        let _ = fs::remove_file(&staged);
+        let _ = fs::remove_file(&grid);
+        format!("{path} + {heights}: {e}")
+    })
+}
+
+pub(crate) fn snapshot(world: &mut World) -> Result<(String, Vec<u8>, usize), String> {
+    let ents: Vec<Entity> = world.query_filtered::<Entity, (With<UserProp>, Without<Deleted>)>().iter(world).collect();
+    let dw = build_dynamic_world(world, ents.iter().copied());
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let json = dynamic_world_to_json(&dw, &registry.read())?;
+    let heights = world.get_resource::<PendingHeights>().and_then(|h| h.0.as_ref())
+        .unwrap_or_else(|| &world.resource::<TerrainGrid>().0.heights);
+    let bytes = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+    Ok((json, bytes, dw.entities.len()))
+}
+
 fn save_scene(world: &mut World) {
     let reqs: Vec<String> = {
         let mut io = world.resource_mut::<SceneIoQueue>();
@@ -170,19 +220,20 @@ fn save_scene(world: &mut World) {
     };
     for path in reqs {
         let res = (|| -> Result<String, String> {
-            let ents: Vec<Entity> = world.query_filtered::<Entity, (With<UserProp>, Without<Deleted>)>().iter(world).collect();
-            let dw = build_dynamic_world(world, ents.iter().copied());
-            let registry = world.resource::<AppTypeRegistry>().clone();
-            let json = dynamic_world_to_json(&dw, &registry.read())?;
+            let (json, bytes, count) = snapshot(world)?;
             if let Some(dir) = std::path::Path::new(&path).parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            std::fs::write(&path, json).map_err(|e| format!("{path}: {e}"))?;
-            let heights = &world.resource::<TerrainGrid>().0.heights;
-            let bytes: Vec<u8> = heights.iter().flat_map(|h| h.to_le_bytes()).collect();
-            std::fs::write(heights_path(&path), bytes).map_err(|e| format!("{}: {e}", heights_path(&path)))?;
-            Ok(format!("saved {path} (v{SCENE_FORMAT_VERSION}, {} objects)", dw.entities.len()))
+            write_scene_pair(&path, &json, &bytes)?;
+            Ok(format!("saved {path} (v{SCENE_FORMAT_VERSION}, {count} objects)"))
         })();
+        world.resource_mut::<StudioState>().finish_io(&path, true, res.is_ok());
+        if res.is_ok() {
+            crate::projects::remember_scene(world, &path);
+            if let Some(mut browser) = world.get_resource_mut::<crate::ui_assets::AssetBrowserState>() {
+                browser.invalidate_index();
+            }
+        }
         let line = res.unwrap_or_else(|e| format!("ERR {e}"));
         let mut q = world.resource_mut::<StudioCommandQueue>();
         q.log.push(line.clone());
@@ -190,108 +241,112 @@ fn save_scene(world: &mut World) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn load_scene(
-    mut io: ResMut<SceneIoQueue>,
-    mut resume: ResMut<ResumeAfterScene>,
-    mut q: ResMut<StudioCommandQueue>,
-    mut studio: ResMut<StudioState>,
-    mut spec: ResMut<WorldSpec>,
-    mut units: ResMut<UnitScale>,
-    mut water: ResMut<crate::water::WaterBodies>,
-    mut pending: ResMut<PendingHeights>,
-    mut sel: ResMut<EditorSelection>,
-    grid: Res<TerrainGrid>,
-    registry: Res<AppTypeRegistry>,
-    extras: Res<SceneComponentRegistry>,
-    server: Res<AssetServer>,
-    users: Query<Entity, With<UserProp>>,
-    mut spawner: Spawner,
-) {
-    let (loads, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut io.0).into_iter().partition(|r| matches!(r, SceneIo::Load(_)));
-    io.0 = rest;
-    for r in loads {
-        let SceneIo::Load(path) = r else { continue };
-        let res = (|| -> Result<String, String> {
-            let json = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
-            let mut srv = (*server).clone();
-            let reg = registry.read();
-            let dw = dynamic_world_from_json(&json, &reg, &mut srv).map_err(|e| format!("{path}: {e}"))?;
-            let version = scene_version(&dw).map_err(|e| format!("{path}: {e}"))?;
-            let graph = match dw.resources.iter().find(|r| r.represents::<StudioGraph>()) {
-                Some(r) => StudioGraph::from_reflect(r.as_ref()).ok_or("invalid StudioGraph resource")?,
-                None => StudioGraph::template(false),
-            };
-            let graph = graph.migrate()?;
-            if let Some(state)=dw.resources.iter().find_map(|r|r.represents::<crate::simulation::SimulationState>().then(||crate::simulation::SimulationState::from_reflect(r.as_ref())).flatten()) {state.validate()?;}
-            if let Some(env) = dw.resources.iter().find_map(|r| r.represents::<crate::environment::Environment>().then(|| crate::environment::Environment::from_reflect(r.as_ref())).flatten()) { env.validate()?; }
-            let hbytes = std::fs::read(heights_path(&path)).map_err(|e| format!("{}: {e}", heights_path(&path)))?;
-            let heights: Vec<f32> = hbytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+struct PreparedObject {
+    source: Entity,
+    kind: String,
+    tf: Transform,
+    parent: Option<Entity>,
+    rest: Vec<Box<dyn PartialReflect>>,
+    spawn: Option<PreparedSpawn>,
+}
 
-            *water = default(); // scenes saved before water bodies existed carry none
-            spawner.commands.insert_resource(graph);
-            spawner.commands.insert_resource(crate::terrain_surfaces::TerrainSurfaces::default());
-            spawner.commands.insert_resource(crate::environment::Environment::default());
-            spawner.commands.insert_resource(crate::simulation::SimulationState::default());
-            for res in &dw.resources {
-                if let Some(state)=res.represents::<crate::simulation::SimulationState>().then(||crate::simulation::SimulationState::from_reflect(res.as_ref())).flatten() {
-                    spawner.commands.insert_resource(state);
-                } else if let Some(env) = res.represents::<crate::environment::Environment>().then(|| crate::environment::Environment::from_reflect(res.as_ref())).flatten() {
-                    spawner.commands.insert_resource(env);
-                } else if let Some(s) = res.represents::<crate::terrain_surfaces::TerrainSurfaces>().then(|| crate::terrain_surfaces::TerrainSurfaces::from_reflect(res.as_ref())).flatten() {
-                    spawner.commands.insert_resource(s);
-                } else if let Some(b) = res.represents::<crate::water::WaterBodies>().then(|| crate::water::WaterBodies::from_reflect(res.as_ref())).flatten() {
-                    *water = crate::water::WaterBodies { items: b.items, material: b.material, ..default() };
-                } else if let Some(s) = res.represents::<WorldSpec>().then(|| WorldSpec::from_reflect(res.as_ref())).flatten() {
-                    *spec = s;
-                    spec.sanitize();
-                } else if let Some(u) = res.represents::<UnitScale>().then(|| UnitScale::from_reflect(res.as_ref())).flatten() {
-                    *units = u;
-                }
-            }
-            for e in &users {
-                spawner.commands.entity(e).despawn();
-            }
-            // Linked grid members are rebuilt by their prefab root, not independent scene objects.
-            spawner.commands.queue(|w: &mut World| {
-                let tiles: Vec<Entity> = w.query_filtered::<Entity, With<crate::prefabs::PrefabTile>>().iter(w).collect();
-                for e in tiles { if let Ok(e) = w.get_entity_mut(e) { e.despawn(); } }
-            });
-            sel.clear();
-            pending.0 = Some(heights);
+struct PreparedScene {
+    dw: DynamicWorld,
+    version: u32,
+    graph: StudioGraph,
+    heights: Vec<f32>,
+    objects: Vec<PreparedObject>,
+}
 
-            let mut n = 0;
-            let mut spawned: std::collections::HashMap<Entity, Entity> = default();
-            let mut parents: Vec<(Entity, Entity)> = Vec::new();
-            for de in &dw.entities {
-                let Some((kind, tf, parent, rest)) = scene_object_parts(&de.components, &extras) else { continue };
-                if kind == "level" {
-                    let tile = rest.iter().filter(|c| c.represents::<crate::level_builder::LevelTile>()).find_map(|c| crate::level_builder::LevelTile::from_reflect(c.as_ref()));
-                    let door = rest.iter().filter(|c| c.represents::<crate::level_builder::Door>()).find_map(|c| crate::level_builder::Door::from_reflect(c.as_ref()));
-                    if let Some(tile) = tile {
-                        spawner.commands.queue(move |world: &mut World| {
-                            let e = crate::level_builder::spawn_loaded_tile(world, tile, door, Some(tf));
-                            let registry = world.resource::<AppTypeRegistry>().clone();
-                            let registry = registry.read();
-                            for c in &rest {
-                                let Some(info) = c.get_represented_type_info() else { continue };
-                                let Some(rc) = registry.get(info.type_id()).and_then(|r| r.data::<ReflectComponent>()) else { continue };
-                                rc.insert(&mut world.entity_mut(e), c.as_ref(), &registry);
-                            }
-                        });
-                        n += 1;
-                    }
-                    continue;
-                }
-                let yaw = tf.rotation.to_euler(EulerRot::YXZ).0;
-                let Some((e, _)) = spawner.spawn(&grid.0, &spec, &kind, tf.translation.x, tf.translation.z, yaw) else { continue };
-                spawner.commands.entity(e).insert(tf);
-                spawned.insert(de.entity, e);
-                if let Some(p) = parent {
-                    parents.push((e, p));
-                }
-                if !rest.is_empty() {
+fn prepare_scene(path: &str, project: bool, json: &str, hbytes: &[u8], params: &SceneLoad) -> Result<PreparedScene, String> {
+    let SceneLoad { registry, server, extras, spawner, .. } = params;
+    let server: &AssetServer = server;
+    let mut srv = (*server).clone();
+    let reg = registry.read();
+    let dw = dynamic_world_from_json(json, &reg, &mut srv).map_err(|e| format!("{path}: {e}"))?;
+    let version = scene_version(&dw).map_err(|e| format!("{path}: {e}"))?;
+    let graph = match dw.resources.iter().find(|r| r.represents::<StudioGraph>()) {
+        Some(r) => StudioGraph::from_reflect(r.as_ref()).ok_or("invalid StudioGraph resource")?,
+        None => StudioGraph::template(false),
+    };
+    let graph = graph.migrate()?;
+    if let Some(state)=dw.resources.iter().find_map(|r|r.represents::<crate::simulation::SimulationState>().then(||crate::simulation::SimulationState::from_reflect(r.as_ref())).flatten()) {state.validate()?;}
+    if let Some(env) = dw.resources.iter().find_map(|r| r.represents::<crate::environment::Environment>().then(|| crate::environment::Environment::from_reflect(r.as_ref())).flatten()) { env.validate()?; }
+    let heights: Vec<f32> = hbytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    if project {
+        crate::projects::validate_scene(&dw, &heights, hbytes.len())?;
+    }
+    let objects = dw.entities.iter().filter_map(|de| {
+        let (kind, tf, parent, rest) = scene_object_parts(&de.components, extras)?;
+        let spawn = if kind == "level" { Ok(None) } else { spawner.prepare(&kind) };
+        Some(spawn.map(|spawn| PreparedObject { source: de.entity, kind, tf, parent, rest, spawn }))
+    }).collect::<Result<Vec<_>, _>>().map_err(|e| format!("{path}: {e}"))?;
+    Ok(PreparedScene { dw, version, graph, heights, objects })
+}
+
+#[derive(SystemParam)]
+pub(crate) struct SceneLoad<'w, 's> {
+    spec: ResMut<'w, WorldSpec>,
+    units: ResMut<'w, UnitScale>,
+    water: ResMut<'w, crate::water::WaterBodies>,
+    pending: ResMut<'w, PendingHeights>,
+    sel: ResMut<'w, EditorSelection>,
+    grid: Res<'w, TerrainGrid>,
+    registry: Res<'w, AppTypeRegistry>,
+    extras: Res<'w, SceneComponentRegistry>,
+    server: Res<'w, AssetServer>,
+    users: Query<'w, 's, Entity, With<UserProp>>,
+    spawner: Spawner<'w, 's>,
+}
+
+impl SceneLoad<'_, '_> {
+    fn commit(self, PreparedScene { dw, graph, heights, objects, .. }: PreparedScene) -> usize {
+        let Self { mut spec, mut units, mut water, mut pending, mut sel, grid, users, mut spawner, .. } = self;
+        *water = default(); // scenes saved before water bodies existed carry none
+        spawner.commands.insert_resource(graph);
+        let scales = dw.resources.iter().find(|r| r.represents::<crate::props::ScatterScales>())
+            .and_then(|r| crate::props::ScatterScales::from_reflect(r.as_ref())).unwrap_or_default();
+        spawner.commands.insert_resource(scales);
+        spawner.commands.insert_resource(crate::terrain_surfaces::TerrainSurfaces::default());
+        spawner.commands.insert_resource(crate::environment::Environment::default());
+        spawner.commands.insert_resource(crate::simulation::SimulationState::default());
+        for res in &dw.resources {
+            if let Some(state)=res.represents::<crate::simulation::SimulationState>().then(||crate::simulation::SimulationState::from_reflect(res.as_ref())).flatten() {
+                spawner.commands.insert_resource(state);
+            } else if let Some(env) = res.represents::<crate::environment::Environment>().then(|| crate::environment::Environment::from_reflect(res.as_ref())).flatten() {
+                spawner.commands.insert_resource(env);
+            } else if let Some(s) = res.represents::<crate::terrain_surfaces::TerrainSurfaces>().then(|| crate::terrain_surfaces::TerrainSurfaces::from_reflect(res.as_ref())).flatten() {
+                spawner.commands.insert_resource(s);
+            } else if let Some(b) = res.represents::<crate::water::WaterBodies>().then(|| crate::water::WaterBodies::from_reflect(res.as_ref())).flatten() {
+                *water = crate::water::WaterBodies { items: b.items, material: b.material, ..default() };
+            } else if let Some(s) = res.represents::<WorldSpec>().then(|| WorldSpec::from_reflect(res.as_ref())).flatten() {
+                *spec = s;
+                spec.sanitize();
+            } else if let Some(u) = res.represents::<UnitScale>().then(|| UnitScale::from_reflect(res.as_ref())).flatten() {
+                *units = u;
+            }
+        }
+        for e in &users {
+            spawner.commands.entity(e).despawn();
+        }
+        // Linked grid members are rebuilt by their prefab root, not independent scene objects.
+        spawner.commands.queue(|w: &mut World| {
+            let tiles: Vec<Entity> = w.query_filtered::<Entity, With<crate::prefabs::PrefabTile>>().iter(w).collect();
+            for e in tiles { if let Ok(e) = w.get_entity_mut(e) { e.despawn(); } }
+        });
+        sel.clear();
+        pending.0 = Some(heights);
+
+        let mut n = 0;
+        let mut spawned: std::collections::HashMap<Entity, Entity> = default();
+        let mut parents: Vec<(Entity, Entity)> = Vec::new();
+        for PreparedObject { source, kind, tf, parent, rest, spawn } in objects {
+            if kind == "level" {
+                let tile = rest.iter().filter(|c| c.represents::<crate::level_builder::LevelTile>()).find_map(|c| crate::level_builder::LevelTile::from_reflect(c.as_ref()));
+                let door = rest.iter().filter(|c| c.represents::<crate::level_builder::Door>()).find_map(|c| crate::level_builder::Door::from_reflect(c.as_ref()));
+                if let Some(tile) = tile {
                     spawner.commands.queue(move |world: &mut World| {
+                        let e = crate::level_builder::spawn_loaded_tile(world, tile, door, Some(tf));
                         let registry = world.resource::<AppTypeRegistry>().clone();
                         let registry = registry.read();
                         for c in &rest {
@@ -300,27 +355,103 @@ pub(crate) fn load_scene(
                             rc.insert(&mut world.entity_mut(e), c.as_ref(), &registry);
                         }
                     });
+                    n += 1;
                 }
-                n += 1;
+                continue;
             }
-            // saved transforms are local: relink after every object exists, in any file order
-            let links: Vec<(Entity, Entity)> = parents.into_iter().filter_map(|(c, p)| spawned.get(&p).map(|&p| (c, p))).collect();
-            if !links.is_empty() {
+            let yaw = tf.rotation.to_euler(EulerRot::YXZ).0;
+            let (e, _) = spawner.spawn_prepared(&grid.0, &spec, &kind, tf.translation.x, tf.translation.z, yaw, spawn);
+            spawner.commands.entity(e).insert(tf);
+            spawned.insert(source, e);
+            if let Some(p) = parent {
+                parents.push((e, p));
+            }
+            if !rest.is_empty() {
                 spawner.commands.queue(move |world: &mut World| {
-                    for (c, p) in links {
-                        if world.get_entity(c).is_ok() && world.get_entity(p).is_ok() {
-                            world.entity_mut(c).insert(ChildOf(p));
-                        }
+                    let registry = world.resource::<AppTypeRegistry>().clone();
+                    let registry = registry.read();
+                    for c in &rest {
+                        let Some(info) = c.get_represented_type_info() else { continue };
+                        let Some(rc) = registry.get(info.type_id()).and_then(|r| r.data::<ReflectComponent>()) else { continue };
+                        rc.insert(&mut world.entity_mut(e), c.as_ref(), &registry);
                     }
                 });
             }
-            if resume.0 {
-                spawner.commands.queue(|world: &mut World| { let _ = crate::play_mode::cmd_set_play_mode(world, crate::studio::StudioMode::Playing); });
+            n += 1;
+        }
+        // saved transforms are local: relink after every object exists, in any file order
+        let links: Vec<(Entity, Entity)> = parents.into_iter().filter_map(|(c, p)| spawned.get(&p).map(|&p| (c, p))).collect();
+        if !links.is_empty() {
+            spawner.commands.queue(move |world: &mut World| {
+                for (c, p) in links {
+                    if world.get_entity(c).is_ok() && world.get_entity(p).is_ok() {
+                        world.entity_mut(c).insert(ChildOf(p));
+                    }
+                }
+            });
+        }
+        n
+    }
+}
+
+pub(crate) fn load_scene(world: &mut World, state: &mut SystemState<SceneLoad>) {
+    if let Some(crate::scene_file::Next::Recover(path)) = world.resource::<StudioState>().file.ready.clone() {
+        world.resource_mut::<StudioState>().file.ready = None;
+        let result = crate::recovery::read(&path).and_then(|(meta, json, bytes, file)| {
+            if world.resource::<StudioState>().mode.in_session() {
+                return Err("Stop the current session before recovery".into());
+            }
+            let params = state.get_mut(world).map_err(|e| e.to_string())?;
+            let scene = prepare_scene("autosave", true, &json, &bytes, &params)?;
+            params.commit(scene);
+            state.apply(world);
+            Ok((meta, file))
+        });
+        crate::recovery::finish(world, path, result);
+    }
+    let (loads, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut world.resource_mut::<SceneIoQueue>().0)
+        .into_iter().partition(|r| !matches!(r, SceneIo::Save(_)));
+    world.resource_mut::<SceneIoQueue>().0 = rest;
+    for request in loads {
+        let project = matches!(request, SceneIo::LoadProject(_));
+        let (path, switch, confirmed) = match request {
+            SceneIo::Load(path) => (path, false, false),
+            SceneIo::LoadConfirmed(path) | SceneIo::LoadProject(path) => (path, false, true),
+            SceneIo::Switch(path) => (path, true, false),
+            SceneIo::Save(_) => unreachable!(),
+        };
+        let resume = std::mem::take(&mut world.resource_mut::<ResumeAfterScene>().0);
+        let prepared = state.get_mut(world).map_err(|e| format!("{path}: {e}")).and_then(|params| {
+            let json = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+            let bytes = std::fs::read(heights_path(&path)).map_err(|e| format!("{}: {e}", heights_path(&path)))?;
+            prepare_scene(&path, project, &json, &bytes, &params)
+        });
+        let res = prepared.and_then(|scene| {
+            let studio = world.resource::<StudioState>();
+            if !confirmed && studio.scene_dirty && !studio.mode.in_session() {
+                return Err("Unsaved changes: save the scene or confirm replacement in the editor".into());
+            }
+            if switch {
+                crate::play_mode::cmd_set_play_mode(world, crate::studio::StudioMode::Edit)?;
+            }
+            let version = scene.version;
+            let n = state.get_mut(world).expect("scene resources validated before commit").commit(scene);
+            state.apply(world);
+            world.resource_mut::<StudioState>().finish_io(&path, false, true);
+            if switch || resume {
+                crate::play_mode::cmd_set_play_mode(world, crate::studio::StudioMode::Playing)?;
             }
             Ok(format!("loaded {path} (v{version}, {n} objects)"))
-        })();
-        resume.0 = false;
-        report(&mut q, &mut studio, res.unwrap_or_else(|e| format!("ERR {e}")));
+        });
+        if project {
+            crate::projects::loaded(world, &path, &res);
+        } else if res.is_ok() && !switch && !resume && !world.resource::<StudioState>().mode.in_session() {
+            crate::projects::remember_scene(world, &path);
+        }
+        let line = res.unwrap_or_else(|e| format!("ERR {e}"));
+        world.resource_scope(|world, mut queue: Mut<StudioCommandQueue>| {
+            report(&mut queue, &mut world.resource_mut::<StudioState>(), line);
+        });
     }
 }
 
@@ -347,6 +478,97 @@ mod tests {
             .register_scene_component::<Marker>();
         app.init_resource::<WorldSpec>().init_resource::<UnitScale>().init_resource::<SceneMeta>();
         app
+    }
+
+    #[test]
+    fn scene_load_rejects_missing_or_broken_template_without_replacing_live_scene() {
+        use crate::play_mode::{PlayModePlugin, cmd_set_play_mode};
+        use crate::props::{NextObjectId, SpawnKindAppExt, build_assets};
+        use crate::studio::StudioMode;
+
+        struct FixtureDir(std::path::PathBuf);
+        impl Drop for FixtureDir {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let dir = FixtureDir(std::env::temp_dir().join(format!("arc-bug014-{}-{}", std::process::id(), rand::random::<u64>())));
+        std::fs::create_dir(&dir.0).unwrap();
+        let path = dir.0.join("incoming.scn.json").to_str().unwrap().to_owned();
+        let template = dir.0.join("unit.ron");
+
+        let mut source = test_app();
+        source.register_type::<Transform>();
+        source.world_mut().resource_mut::<WorldSpec>().seed = 42;
+        let incoming = source.world_mut().spawn((Transform::from_xyz(8.0, 0.0, 0.0), UserProp { kind: "fixture:unit".into() })).id();
+        let dw = build_dynamic_world(source.world(), std::iter::once(incoming));
+        let registry = source.world().resource::<AppTypeRegistry>().read();
+        std::fs::write(&path, dynamic_world_to_json(&dw, &registry).unwrap()).unwrap();
+        std::fs::write(heights_path(&path), [0_u8; 16]).unwrap();
+
+        let mut app = test_app();
+        app.add_plugins((WorldIoPlugin, PlayModePlugin))
+            .register_type::<Transform>()
+            .init_resource::<StudioState>()
+            .init_resource::<StudioCommandQueue>()
+            .init_resource::<EditorSelection>()
+            .init_resource::<NextObjectId>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<crate::water::WaterBodies>()
+            .insert_resource(PendingHeights(Some(vec![7.0])))
+            .insert_resource(TerrainGrid(HeightfieldGrid::new(2, 16.0)))
+            .add_systems(Startup, build_assets)
+            .register_template_spawn_kind("fixture:", {
+                let dir = dir.0.clone();
+                move |name| {
+                    let file = dir.join(format!("{name}.ron"));
+                    let contents = std::fs::read_to_string(&file).map_err(|e| format!("read {}: {e}", file.display()))?;
+                    ron::from_str::<u32>(&contents).map_err(|e| format!("parse {}: {e}", file.display()))
+                }
+            }, |ctx, name, hp| ctx.commands.spawn((ctx.tf, Marker { hp: hp as i32, tag: name.into() })).id());
+
+        let old_tf = Transform::from_xyz(1.0, 2.0, 3.0);
+        let world = app.world_mut();
+        let old = world.spawn((old_tf, UserProp { kind: "pine".into() })).id();
+        let old_seed = world.resource::<WorldSpec>().seed;
+        let old_id = world.resource::<NextObjectId>().0;
+
+        for (contents, error, mode) in [(None, "read", StudioMode::Edit), (Some("invalid RON"), "parse", StudioMode::Playing)] {
+            let world = app.world_mut();
+            let request = if let Some(contents) = contents {
+                std::fs::write(&template, contents).unwrap();
+                cmd_set_play_mode(world, mode).unwrap();
+                SceneIo::Switch(path.clone())
+            } else {
+                SceneIo::Load(path.clone())
+            };
+            world.resource_mut::<EditorSelection>().set_one(old);
+            world.resource_mut::<SceneIoQueue>().0.push(request);
+            app.update();
+
+            let world = app.world();
+            let report = world.resource::<StudioCommandQueue>().log.last().unwrap();
+            assert!(report.starts_with("ERR ") && report.contains("fixture:unit") && report.contains(error) && report.contains("unit.ron"), "{report}");
+            assert_eq!(world.resource::<StudioState>().mode, mode);
+            assert_eq!(world.resource::<WorldSpec>().seed, old_seed);
+            assert_eq!(world.resource::<PendingHeights>().0.as_deref(), Some(&[7.0][..]));
+            assert_eq!(world.resource::<EditorSelection>().primary, Some(old));
+            assert_eq!(world.resource::<NextObjectId>().0, old_id);
+            assert_eq!(world.get::<Transform>(old), Some(&old_tf));
+            assert_eq!(world.get::<UserProp>(old).unwrap().kind, "pine");
+            let world = app.world_mut();
+            assert_eq!(world.query::<&UserProp>().iter(world).count(), 1);
+        }
+
+        std::fs::write(&template, "17").unwrap();
+        app.world_mut().resource_mut::<SceneIoQueue>().0.push(SceneIo::Switch(path));
+        app.update();
+        let world = app.world_mut();
+        assert!(world.get_entity(old).is_err());
+        assert_eq!(world.resource::<StudioState>().mode, StudioMode::Playing);
+        assert_eq!(world.resource::<WorldSpec>().seed, 42);
+        let (kind, marker) = world.query::<(&UserProp, &Marker)>().single(world).unwrap();
+        assert_eq!(kind.kind, "fixture:unit");
+        assert_eq!(marker.hp, 17);
     }
 
     #[test]
@@ -443,6 +665,22 @@ mod tests {
     }
 
     #[test]
+    fn generated_scales_roundtrip_without_spawning_duplicate_user_props() {
+        use crate::props::ScatterScales;
+        let mut app = test_app();
+        let mut scales = ScatterScales::default();
+        scales.0.insert("Reed:00000000:00000000".into(), Vec3::new(0.8, 1.2, 0.8));
+        app.register_type::<ScatterScales>().insert_resource(scales.clone());
+        let dw = build_dynamic_world(app.world(), std::iter::empty());
+        let registry = app.world().resource::<AppTypeRegistry>().clone();
+        let json = dynamic_world_to_json(&dw, &registry.read()).unwrap();
+        let mut server = app.world().resource::<AssetServer>().clone();
+        let back = dynamic_world_from_json(&json, &registry.read(), &mut server).unwrap();
+        assert!(back.entities.is_empty());
+        assert_eq!(back.resources.iter().find_map(|r| ScatterScales::from_reflect(r.as_ref())), Some(scales));
+    }
+
+    #[test]
     fn terrain_surface_slots_roundtrip_in_scene() {
         use crate::{terrain_surfaces::TerrainSurfaces, quillshade_bridge::QuillshadeBinding};
         let mut app = test_app();
@@ -478,11 +716,42 @@ mod tests {
     }
 
     #[test]
+    fn graph_version_cannot_mask_a_newer_scene_format() {
+        let mut dw = DynamicWorld::default();
+        dw.resources.push(Box::new(StudioGraph::template(false)).into_partial_reflect());
+        dw.resources.push(Box::new(SceneMeta::default()).into_partial_reflect());
+        assert_eq!(scene_version(&dw), Ok(SCENE_FORMAT_VERSION));
+        dw.resources.pop();
+        dw.resources.push(Box::new(SceneMeta { version: SCENE_FORMAT_VERSION + 1 }).into_partial_reflect());
+        assert!(scene_version(&dw).is_err());
+    }
+
+    #[test]
     fn scene_without_meta_is_v2_and_newer_is_rejected() {
         let mut dw = DynamicWorld::default();
         assert_eq!(scene_version(&dw), Ok(2));
         dw.resources.push(Box::new(SceneMeta { version: SCENE_FORMAT_VERSION + 1 }).into_partial_reflect());
         assert!(scene_version(&dw).is_err());
+    }
+
+    #[test]
+    fn failed_scene_pair_write_preserves_previous_file() {
+        let dir = std::env::temp_dir().join(format!("arc-ux01-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("scene.scn.json").to_str().unwrap().to_owned();
+        let heights = heights_path(&path);
+        std::fs::write(&path, "before").unwrap();
+        std::fs::create_dir(&heights).unwrap();
+        assert!(write_scene_pair(&path, "after", &[1]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "before");
+        std::fs::remove_dir(&heights).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(&heights, [7]).unwrap();
+        assert!(write_scene_pair(&path, "after", &[1]).is_err());
+        assert_eq!(std::fs::read(&heights).unwrap(), [7]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

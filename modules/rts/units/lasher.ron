@@ -1,0 +1,13 @@
+(
+    name: "Lasher Tank",
+    kind: Vehicle,
+    faction: Epsilon,
+    hp: 420.0,
+    speed: 7.5,
+    radius: 1.1,
+    cost: 700,
+    build_time: 8.0,
+    weapon: Some((range: 18.0, damage: 40.0, cooldown: 1.6)),
+    color: (0.42, 0.22, 0.66),
+    scale: 1.0,
+)

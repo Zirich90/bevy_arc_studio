@@ -1,0 +1,13 @@
+(
+    name: "Rifleman",
+    kind: Infantry,
+    faction: Enemy,
+    hp: 100.0,
+    speed: 4.5,
+    radius: 0.45,
+    cost: 200,
+    build_time: 4.0,
+    weapon: Some((range: 14.0, damage: 10.0, cooldown: 0.8)),
+    color: (0.72, 0.24, 0.18),
+    scale: 1.0,
+)

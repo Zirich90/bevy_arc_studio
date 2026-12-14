@@ -10,7 +10,7 @@ ArcStudio exposes a command bus as the reflected resource
 `commands`; they run next frame and results are appended to `log`.
 BRP listens on `http://127.0.0.1:15702` (`bevy_brp_extras`).
 
-## 1. Setup (Claude Code / Cursor)
+## 1. Setup (MCP)
 
 Install the MCP server once: `cargo install bevy_brp_mcp`. Then register it, e.g. `.mcp.json`:
 

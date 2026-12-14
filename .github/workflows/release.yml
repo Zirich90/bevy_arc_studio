@@ -8,7 +8,6 @@ on:
       tag:
         description: Release tag to attach assets to
         required: true
-        default: v0.1.0
 
 permissions:
   contents: write
@@ -41,7 +40,7 @@ jobs:
         shell: bash
         env:
           CARGO_BUILD_JOBS: 2
-        run: cargo build --release -p arc_studio_app --bin bevy_arc_studio
+        run: cargo build --message-format=short -q --release -p arc_studio_app --bin bevy_arc_studio
       - name: Stage package
         shell: bash
         run: |

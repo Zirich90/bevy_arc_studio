@@ -18,6 +18,11 @@ pub enum CamMode {
     Fly,
 }
 
+/// Set by a game module that owns the camera during its session (e.g. the RTS pilot): editor camera input is
+/// ignored, but the transform still follows the `EditorCamera` fields the module writes.
+#[derive(Resource, Default)]
+pub struct CameraInputLock(pub bool);
+
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub struct EditorCamera {
@@ -59,7 +64,7 @@ pub struct EditorCameraPlugin;
 
 impl Plugin for EditorCameraPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, editor_camera_system);
+        app.init_resource::<CameraInputLock>().add_systems(Update, editor_camera_system);
     }
 }
 
@@ -74,10 +79,15 @@ fn editor_camera_system(
     terrain: Option<Res<TerrainGrid>>,
     mut egui: EguiContexts,
     window: Single<&Window, With<PrimaryWindow>>,
+    lock: Res<CameraInputLock>,
     mut cam: Single<(&mut EditorCamera, &mut Transform, &Camera, &Projection, &GlobalTransform)>,
 ) {
-    if studio.tool == "node_graph" { return; }
     let (ctrl, tf, camera, proj, gtf) = &mut *cam;
+    if lock.0 {
+        tf.set_if_neq(Transform::from_translation(ctrl.eye()).looking_at(ctrl.pivot, Vec3::Y));
+        return;
+    }
+    if studio.tool == "node_graph" { return; }
     let dt = time.delta_secs().min(0.1);
     let fov_y = if let Projection::Perspective(p) = proj { p.fov } else { 1.0 };
     let blocked = egui.ctx_mut().map(|c| c.egui_wants_pointer_input() || crate::ui::pointer_over_ui(c)).unwrap_or(false);
@@ -194,5 +204,5 @@ fn editor_camera_system(
         }
     }
 
-    **tf = Transform::from_translation(ctrl.eye()).looking_at(ctrl.pivot, Vec3::Y);
+    tf.set_if_neq(Transform::from_translation(ctrl.eye()).looking_at(ctrl.pivot, Vec3::Y));
 }

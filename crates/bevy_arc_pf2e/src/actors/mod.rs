@@ -417,15 +417,13 @@ pub struct ActorsPlugin;
 impl Plugin for ActorsPlugin {
     fn build(&self, app: &mut App) {
         register_types(app);
-        app.register_spawn_kind("actor:", |sc, kind| {
-            let name = &kind["actor:".len()..];
-            let t = ActorTemplate::load(name).ok()?;
+        app.register_template_spawn_kind("actor:", ActorTemplate::load, |sc, name, t| {
             let so = sc.scene_object(&t.name, ObjectCategory::Actor, Vec3::splat(1.0));
-            Some(spawn_actor(sc.commands, sc.meshes, sc.mats, so, name, &t, sc.tf))
+            spawn_actor(sc.commands, sc.meshes, sc.mats, so, name, &t, sc.tf)
         })
         .register_spawn_kind("trigger", |sc, _| {
             let so = sc.scene_object("TriggerVolume", ObjectCategory::Trigger, Vec3::splat(1.0));
-            Some(triggers::spawn_trigger(sc.commands, sc.meshes, sc.mats, so, sc.tf, Default::default()))
+            triggers::spawn_trigger(sc.commands, sc.meshes, sc.mats, so, sc.tf, Default::default())
         })
         .register_inspector_override::<Faction>(faction_inspector)
         .register_inspector_override::<CharacterSheet>(sheet_inspector)

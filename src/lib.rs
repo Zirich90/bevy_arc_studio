@@ -40,6 +40,9 @@ pub mod ui_reflect;
 pub mod ui_toolbar;
 pub mod world_environment;
 pub mod world_io;
+pub mod scene_file;
+mod recovery;
+pub mod projects;
 
 pub mod prelude {
     pub use crate::BevyArcStudioPlugin;

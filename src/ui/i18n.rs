@@ -18,7 +18,7 @@ pub(crate) fn get() -> Lang {
     if LANG.load(Ordering::Relaxed) == Lang::Ru as u8 { Lang::Ru } else { Lang::En }
 }
 
-pub(crate) fn tr(en: &'static str, ru: &'static str) -> &'static str {
+pub fn tr(en: &'static str, ru: &'static str) -> &'static str {
     if get() == Lang::Ru { ru } else { en }
 }
 
@@ -29,6 +29,42 @@ pub(crate) fn shown<'a>(en: &'a str) -> &'a str {
 
 pub(crate) fn label(en: &'static str) -> &'static str {
     shown(en)
+}
+
+/// Display spelling of a label: only the first letter changes, so registry keys and file names keep
+/// their original spelling for search while the UI shows one consistent case.
+pub(crate) fn sentence_case(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// Keep serialized identifiers and user labels intact. Match either spelling in the UI.
+pub(crate) fn matches_name(name: &str, query: &str) -> bool {
+    name.to_lowercase().contains(query) || ru(name).is_some_and(|alias| alias.to_lowercase().contains(query))
+}
+
+/// Short summaries for the status bar. The original command result stays in its tooltip and BRP.
+pub(crate) fn feedback(raw: &str, lang: Lang) -> &str {
+    let (en, ru) = match raw.split_once(' ').map(|v| v.0) {
+        None if raw == "undo" => ("Undone", "Действие отменено"),
+        None if raw == "redo" => ("Redone", "Действие повторено"),
+        None if raw == "focus" => ("Selection in focus", "Фокус на выделении"),
+        None if raw == "ok" => ("Done", "Готово"),
+        Some("saved") => ("Scene saved", "Сцена сохранена"),
+        Some("loaded") => ("Scene opened", "Сцена открыта"),
+        Some("spawned") => ("Object added", "Объект добавлен"),
+        Some("deleted") => ("Selection deleted", "Выделение удалено"),
+        Some("duplicated") => ("Selection duplicated", "Копия создана"),
+        Some("selected") => ("Selection changed", "Выделение изменено"),
+        Some("transform") if raw.starts_with("transform set at ") => ("Transform changed", "Объект изменён"),
+        Some("spec") => ("World settings changed", "Параметры мира изменены"),
+        Some("ERR") => ("Error · Hover for details", "Ошибка · Наведите для подробностей"),
+        _ => return raw,
+    };
+    if lang == Lang::Ru { ru } else { en }
 }
 
 pub(crate) fn ru(en: &str) -> Option<&'static str> {
@@ -51,12 +87,24 @@ pub(crate) fn ru(en: &str) -> Option<&'static str> {
         "Sculpt, paint pines, erase props" => "Лепка, посадка сосен, удаление объектов",
         "Rooms, walls, doors, stairs on a snap grid" => "Комнаты, стены, двери, лестницы по сетке",
         "Props" => "Объекты",
-        "Pine" => "Сосна",
+        "Pine" | "PineTree" => "Сосна",
+        "GrassClump" => "Трава",
+        "Reeds" => "Камыш",
+        "WoodenPier" => "Деревянный пирс",
+        "CampfireSite" => "Кострище",
         "Boulder" => "Валун",
         "Campfire" => "Костёр",
         "Pier" => "Пирс",
         "Lantern" => "Фонарь",
         "Duck" => "Утка",
+        "World" => "Мир",
+        "Demo Tavern" => "Демо-таверна",
+        "Misty Dusk" => "Туманный закат",
+        "prefabs" => "Префабы",
+        "scenes" => "Сцены",
+        "models" => "Модели",
+        "nature" => "Природа",
+        "castle" => "Замок",
         "Stone Dungeon" => "Каменное подземелье",
         "Wood Tavern" => "Деревянная таверна",
         "Castle Brick" => "Замковый кирпич",
@@ -137,6 +185,41 @@ pub(crate) fn ru(en: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builtin_search_accepts_both_names_and_preserves_custom_labels() {
+        assert!(matches_name("PineTree", "сосн"));
+        assert!(matches_name("PineTree", "pine"));
+        assert!(matches_name("Куст №2", "куст"));
+        assert_eq!(ru("PineTree"), Some("Сосна"));
+        assert_eq!(ru("PineTree №2"), None);
+        assert!(!matches_name("Reeds", "сосн"));
+    }
+
+    #[test]
+    fn sentence_case_changes_only_the_first_letter() {
+        assert_eq!(sentence_case("seed"), "Seed");
+        assert_eq!(sentence_case("сид"), "Сид");
+        assert_eq!(sentence_case("base height"), "Base height");
+        assert_eq!(sentence_case("RTS (Epsilon)"), "RTS (Epsilon)");
+        assert_eq!(sentence_case(""), "");
+    }
+
+    #[test]
+    fn undo_redo_status_tracks_language() {
+        assert_eq!(feedback("undo", Lang::Ru), "Действие отменено");
+        assert_eq!(feedback("redo", Lang::Ru), "Действие повторено");
+        assert_eq!(feedback("undo", Lang::En), "Undone");
+        assert_eq!(feedback("redo", Lang::En), "Redone");
+    }
+
+    #[test]
+    fn scene_feedback_translates_known_actions_and_preserves_unknown_messages() {
+        assert_eq!(feedback("loaded /tmp/test.arc (v3)", Lang::Ru), "Сцена открыта");
+        assert_eq!(feedback("spawned PineTree", Lang::En), "Object added");
+        assert!(feedback("ERR invalid path", Lang::Ru).starts_with("Ошибка"));
+        assert_eq!(feedback("custom event", Lang::Ru), "custom event");
+    }
 
     #[test]
     fn tr_follows_language_and_defaults_to_english() {

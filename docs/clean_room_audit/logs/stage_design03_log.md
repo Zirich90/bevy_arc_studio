@@ -1,0 +1,18 @@
+# DESIGN-03 · 2026-12-05 11:50 UTC · PASS
+- Эталон ArcStudio_02_Focus_Mode.png 1600×900. Интерфейс проверен на сцене редактора, 1705 объектов.
+- src/ui_toolbar.rs, src/ui_hud.rs — меню сцены, транспорт, поиск, меню интерфейса, оси камеры и активный инструмент.
+- src/ui.rs, src/ui/layout.rs — вертикальная панель и пять кнопок над нижним краем сцены с учётом каталога и дерева.
+- src/ui_inspector.rs — перемещаемое окно, поиск, закрепление и закрытие. При изменении размера окна сохраняется правый отступ.
+- src/world_environment.rs — шесть действий кисти, радиус, сила, жёсткость, раскрываемая справка.
+- src/terrain_brush.rs, src/arc_core.rs — жёсткость ручной кисти, исходная плавная форма при 0. Команда Sculpt сохраняет прежний профиль.
+- cargo check --workspace --tests PASS, сборка arc_studio_app PASS, cargo test -p bevy_arc_studio --lib PASS 214/214.
+- Четыре новых теста охватывают геометрию дока, закрытие и закрепление, изоляцию раскладок и крайние значения жёсткости.
+- Bevy Vulkan, BRP 15758, brp_extras/screenshot. Все перечисленные кадры просмотрены вручную.
+- docs/screenshots/stage_design03_ru_scene.png, stage_design03_ru.png и stage_design03_en.png — 1600×900.
+- docs/screenshots/stage_design03_{ru,en}_small.png — 1280×720, оси и F1 видны.
+- docs/screenshots/stage_design03_{ru,en}_wide.png — 1920×1080 после изменения размера.
+- docs/screenshots/stage_design03_hardness.png — клик изменил BrushState.hardness с 0 до 0,85 при радиусе 12 и силе 6.
+- docs/screenshots/stage_design03_modules.png, stage_design03_assets.png и stage_design03_commands.png — модули, инспектор, каталог и команды. Ctrl+K проверен отдельно.
+- Wayland ограничивает перемещение системного курсора. Действия подтверждены снимками и состоянием ресурсов. scene_dirty=false.
+- Граф содержит brushes_tab и draw, без новых узлов Focus. Хеши проверены по target/design03/sources.sha256.
+- BRP остановлен, временные настройки удалены. R2 без изменений.

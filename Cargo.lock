@@ -294,6 +294,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_arc_pf2e",
+ "bevy_arc_rts",
  "bevy_arc_studio",
 ]
 
@@ -585,6 +586,18 @@ dependencies = [
  "bevy_arc_studio",
  "bevy_egui",
  "rand 0.8.8",
+ "ron",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "bevy_arc_rts"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_arc_studio",
+ "bevy_egui",
  "ron",
  "serde",
  "serde_json",

@@ -1,0 +1,8 @@
+(
+    name: "Bio Reactor",
+    kind: Building,
+    faction: Epsilon,
+    hp: 750.0,
+    color: (0.42, 0.24, 0.54),
+    size: (2.35, 2.57, 2.35),
+)

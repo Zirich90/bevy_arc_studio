@@ -22,7 +22,7 @@ use crate::navigation::Footprint;
 use crate::props::{NextObjectId, ObjectCategory, SceneObject, UserProp};
 use crate::selection::Deleted;
 use crate::terrain_render::TerrainGrid;
-use crate::ui::{UiData, chip, TEAL, i18n::{self, tr}, icons::{self, Icon}};
+use crate::ui::{parameter, UiData, chip, TEAL, i18n::{self, tr}, icons::{self, Icon}};
 use crate::ui_inspector::Filter;
 use crate::world_io::SceneComponentAppExt;
 
@@ -1105,9 +1105,9 @@ fn level_panel(ui: &mut egui::Ui, d: &mut UiData, f: &Filter) {
     };
     header(ui, Icon::Grid, tr("Grid & Storey", "Сетка и этаж"));
     ui.checkbox(&mut d.gset.enabled, tr("Grid Snap (move: cell, Ctrl = ½ cell; rotate: angle step)", "Привязка к сетке (перемещение: ячейка, Ctrl = ½ ячейки; вращение: шаг угла)"));
-    ui.add(egui::Slider::new(&mut d.gset.cell_size, 0.5..=16.0).text(tr("cell size", "размер ячейки")));
-    ui.add(egui::Slider::new(&mut d.gset.angle_snap_deg, 1.0..=90.0).text(tr("angle snap°", "шаг угла°")));
-    ui.add(egui::Slider::new(&mut d.gset.floor_height, 1.5..=12.0).text(tr("floor height", "высота этажа")));
+    parameter(ui, tr("cell size", "размер ячейки"), egui::Slider::new(&mut d.gset.cell_size, 0.5..=16.0));
+    parameter(ui, tr("angle snap°", "шаг угла°"), egui::Slider::new(&mut d.gset.angle_snap_deg, 1.0..=90.0));
+    parameter(ui, tr("floor height", "высота этажа"), egui::Slider::new(&mut d.gset.floor_height, 1.5..=12.0));
     let bound = d.gset.ground_snap;
     if chip(ui, bound, if bound { tr("Bound to ground - click to unbind", "Привязано к земле - клик чтобы отвязать") } else { tr("Unbound (Y = 0) - click to bind to ground", "Не привязано (Y = 0) - клик чтобы привязать к земле") }).clicked() {
         d.gset.ground_snap = !bound;

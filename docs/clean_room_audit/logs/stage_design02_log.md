@@ -1,0 +1,18 @@
+# DESIGN-02 · 2026-12-05 11:32 UTC · PASS
+- Эталон ArcStudio_01_Classic_Studio.png 1600×900. Сопоставлены панели и выделение камыша, 3D-сцена своя.
+- src/ui.rs, src/ui_toolbar.rs — правые группы действий, панель над сценой, проекция осей по направлению камеры.
+- src/ui_outliner.rs — выделение всей строки, рабочие ссылки на коллекции при достаточной высоте.
+- src/ui_inspector.rs, src/ui_reflect.rs — XYZ, сворачиваемый список, добавление компонента из нижней части инспектора.
+- src/ui_assets.rs, src/ui/layout.rs — поиск в заголовке, адаптивные карточки. Новый профиль Classic 212 px, сохранённые высоты не меняются.
+- Cargo check --workspace --tests PASS, сборка arc_studio_app PASS. Cargo test -p bevy_arc_studio --lib PASS 210/210.
+- Пять новых тестов для верхней строки, проекции камеры, коллекций, размеров карточек и сохранения высоты панели.
+- Linux, Vulkan, BRP 15757, High, 1705 объектов. Все перечисленные кадры brp_extras/screenshot визуально проверены.
+- docs/screenshots/stage_design02_ru.png и docs/screenshots/stage_design02_en.png — 1600×900, исправлено переполнение верхней панели.
+- docs/screenshots/stage_design02_ru_selection.png и docs/screenshots/stage_design02_en_selection.png — выбор камыша и инспектор.
+- docs/screenshots/stage_design02_ru_small.png и docs/screenshots/stage_design02_en_small.png — 1280×720, каталог на всю ширину.
+- docs/screenshots/stage_design02_rotate.png и docs/screenshots/stage_design02_collection.png — переключение вращения, переход к пяти префабам.
+- docs/screenshots/stage_design02_wide.png — 1920×1080, возврат к полному каталогу.
+- Wayland ограничивает перемещение системного курсора. Ввод BRP подтверждён сменой состояния на кадрах. scene_dirty=false.
+- Graphify содержит старые узлы draw, без новых функций. SHA-256 проверены в target/design02/sources.sha256.
+- Исходные вкладки, поиск, фильтры и команды сохранены. На малой высоте добавление компонентов доступно через «Дополнительно».
+- BRP завершён, R2 без изменений.

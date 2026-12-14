@@ -13,7 +13,7 @@ use crate::editor_registry::{EditorAppExt, EditorRegistry, PanelLocation};
 use crate::mcp_commands::StudioCommand;
 use crate::operators::{Target, add_component};
 use crate::props::assets_dir;
-use crate::ui::{TEAL, UiData, chip, i18n::tr, icons::{self, Icon}};
+use crate::ui::{parameter, TEAL, UiData, chip, i18n::tr, icons::{self, Icon}};
 use crate::ui_inspector::Filter;
 use crate::world_io::SceneComponentAppExt;
 
@@ -248,9 +248,9 @@ fn inspector(ui: &mut egui::Ui, v: &mut dyn PartialReflect) -> bool {
             changed = true;
         }
     });
-    changed |= ui.add(egui::Slider::new(&mut m.metallic, 0.0..=1.0).text(tr("metallic", "металличность"))).changed();
-    changed |= ui.add(egui::Slider::new(&mut m.roughness, 0.089..=1.0).text(tr("roughness", "шероховатость"))).changed();
-    changed |= ui.add(egui::Slider::new(&mut m.reflectance, 0.0..=1.0).text(tr("reflectance", "отражательность"))).changed();
+    changed |= parameter(ui, tr("metallic", "металличность"), egui::Slider::new(&mut m.metallic, 0.0..=1.0)).changed();
+    changed |= parameter(ui, tr("roughness", "шероховатость"), egui::Slider::new(&mut m.roughness, 0.089..=1.0)).changed();
+    changed |= parameter(ui, tr("reflectance", "отражательность"), egui::Slider::new(&mut m.reflectance, 0.0..=1.0)).changed();
     ui.horizontal(|ui| {
         ui.label(tr("emissive", "свечение"));
         let mut e = m.emissive;
@@ -270,12 +270,16 @@ fn materials_tab(ui: &mut egui::Ui, d: &mut UiData, _f: &Filter) {
         icons::paint(ui, Icon::Folder, 14.0, TEAL);
         ui.label(egui::RichText::new(tr("Materials", "Материалы")).strong().color(TEAL));
     });
+    material_controls(ui, d);
+}
+
+pub(crate) fn material_controls(ui: &mut egui::Ui, d: &mut UiData) {
     let Some(sel) = d.sel.primary else {
         ui.weak(tr("Select an object to edit its material.", "Выберите объект, чтобы править его материал."));
         return;
     };
     let target = Target::Entity(sel);
-    ui.weak(tr("Edit the values in Objects & Spawner → MaterialOverride; the object's own materials stay untouched for other instances.", "Правьте значения в «Объекты и спавнер» → MaterialOverride; собственные материалы объекта не меняются для других экземпляров."));
+    ui.weak(tr("Expand Advanced and edit MaterialOverride in Components.", "Раскройте «Дополнительно» и найдите MaterialOverride в списке компонентов."));
     if chip(ui, false, tr("Edit material of selection", "Править материал выделенного")).on_hover_text(tr("Adds a MaterialOverride seeded from the current look", "Добавляет MaterialOverride с текущими значениями")).clicked() {
         d.queue.push(StudioCommand::EditMaterial { target: target.clone() });
     }

@@ -6,7 +6,6 @@ use crate::ui::TEAL;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Icon {
-    Logo,
     Select,
     Move,
     Rotate,
@@ -14,6 +13,8 @@ pub(crate) enum Icon {
     Brush,
     Grid,
     GridPlus,
+    Diamond,
+    Plus,
     Hash,
     Cube,
     Mountain,
@@ -39,7 +40,7 @@ fn stroke(width: f32, color: Color32) -> Stroke {
 
 /// Draws the pictogram inside `rect` (already padded by the caller).
 pub(crate) fn draw(p: &Painter, rect: Rect, kind: Icon, color: Color32) {
-    let w = (rect.width().min(rect.height()) * 0.12).max(1.2);
+    let w = (rect.width().min(rect.height()) * 0.095).clamp(1.2, 1.8);
     let s = stroke(w, color);
     let c = rect.center();
     let r = rect.width().min(rect.height()) / 2.0;
@@ -47,11 +48,6 @@ pub(crate) fn draw(p: &Painter, rect: Rect, kind: Icon, color: Color32) {
     let line = |a: Pos2, b: Pos2| p.line_segment([a, b], s);
     let poly = |pts: Vec<Pos2>| p.add(egui::Shape::line(pts, s));
     match kind {
-        Icon::Logo => {
-            let thick = stroke(w * 2.2, color);
-            p.add(egui::Shape::line(vec![pt(0.16, 0.86), pt(0.5, 0.12), pt(0.84, 0.86)], thick));
-            p.add(egui::Shape::line(vec![pt(0.3, 0.62), pt(0.5, 0.55), pt(0.78, 0.66)], thick));
-        }
         Icon::Select => {
             p.add(egui::Shape::convex_polygon(vec![pt(0.24, 0.14), pt(0.24, 0.82), pt(0.42, 0.64), pt(0.56, 0.86), pt(0.66, 0.78), pt(0.52, 0.58), pt(0.76, 0.54)], color, Stroke::NONE));
         }
@@ -62,7 +58,7 @@ pub(crate) fn draw(p: &Painter, rect: Rect, kind: Icon, color: Color32) {
                 let tip = Pos2::new(c.x + dx * r * 0.88, c.y + dy * r * 0.88);
                 let side = Pos2::new(-dy, dx);
                 let base = Pos2::new(c.x + dx * r * 0.5, c.y + dy * r * 0.5);
-                poly(vec![tip + side.to_vec2() * r * 0.22, base, tip - side.to_vec2() * r * 0.22]);
+                poly(vec![base + side.to_vec2() * r * 0.3, tip, base - side.to_vec2() * r * 0.3]);
             }
         }
         Icon::Rotate => {
@@ -81,16 +77,11 @@ pub(crate) fn draw(p: &Painter, rect: Rect, kind: Icon, color: Color32) {
             p.rect_stroke(Rect::from_min_size(pt(0.14, 0.66), egui::vec2(r * 0.3, r * 0.3)), 1.0, s, egui::StrokeKind::Middle);
         }
         Icon::Brush => {
-            let mut top = Vec::new();
-            let mut bottom = Vec::new();
-            for i in 0..=16 {
-                let t = i as f32 / 16.0;
-                let x = 0.14 + t * 0.72;
-                top.push(pt(x, 0.38 + (t * 6.28).sin() * 0.1));
-                bottom.push(pt(x, 0.64 + (t * 6.28 + 1.4).sin() * 0.1));
-            }
-            poly(top);
-            poly(bottom);
+            // One broad wave stays legible at toolbar size.
+            poly((0..=16).map(|i| {
+                let t = i as f32 / 16.;
+                pt(0.1 + t * 0.8, 0.5 - (t * std::f32::consts::TAU).sin() * 0.15)
+            }).collect());
         }
         Icon::Grid => {
             for i in 1..=2 {
@@ -99,6 +90,13 @@ pub(crate) fn draw(p: &Painter, rect: Rect, kind: Icon, color: Color32) {
                 line(pt(0.14, t), pt(0.86, t));
             }
             p.rect_stroke(Rect::from_min_max(pt(0.14, 0.14), pt(0.86, 0.86)), 1.0, s, egui::StrokeKind::Middle);
+        }
+        Icon::Diamond => {
+            poly(vec![pt(0.5, 0.), pt(1., 0.5), pt(0.5, 1.), pt(0., 0.5), pt(0.5, 0.)]);
+        }
+        Icon::Plus => {
+            line(pt(0.5, 0.), pt(0.5, 1.));
+            line(pt(0., 0.5), pt(1., 0.5));
         }
         Icon::GridPlus => {
             p.rect_stroke(Rect::from_min_max(pt(0.16, 0.16), pt(0.84, 0.84)), 1.0, s, egui::StrokeKind::Middle);
@@ -197,20 +195,15 @@ pub(crate) fn draw(p: &Painter, rect: Rect, kind: Icon, color: Color32) {
 /// Allocates a square pictogram (non-interactive).
 pub(crate) fn paint(ui: &mut egui::Ui, kind: Icon, side: f32, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
-    draw(ui.painter(), rect.shrink(side * 0.16), kind, color);
+    draw(ui.painter(), rect.shrink(side * 0.08), kind, color);
 }
 
 /// Uniform square icon button with active highlight, brand-kit style.
 pub(crate) fn button(ui: &mut egui::Ui, on: bool, kind: Icon, tooltip: &str, side: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
-    let visuals = ui.style().interact(&response);
-    let fill = if on { TEAL } else { visuals.weak_bg_fill };
-    ui.painter().rect_filled(rect, 6.0, fill);
-    if response.hovered() && !on {
-        ui.painter().rect_stroke(rect, 6.0, stroke(1.0, crate::ui::BORDER), egui::StrokeKind::Middle);
-    }
-    let color = if on { crate::ui::CHROME_BG } else { visuals.fg_stroke.color };
-    draw(ui.painter(), rect.shrink(side * 0.24), kind, color);
+    let ink = super::button_surface(ui, rect, &response, on);
+    let color = if kind == Icon::Play && !on { TEAL } else { ink };
+    draw(ui.painter(), rect.shrink(side * 0.19), kind, color);
     response.on_hover_text(tooltip)
 }
 

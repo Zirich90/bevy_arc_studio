@@ -1,0 +1,26 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArcStudio · Сравнение с концептом</title>
+<style>
+body{background:#101619;color:#e6eceb;font:16px/1.45 system-ui;margin:2vw auto;width:min(96vw,1600px)}h1{font-size:clamp(20px,3vw,32px);margin:0}p{color:#b6c7c7;margin:.55em 0 1em}button{background:#243035;color:inherit;border:1px solid #405059;padding:.65em 1em;border-radius:6px;font:inherit;cursor:pointer}button[aria-pressed=true]{background:#176e65}nav,footer{display:flex;gap:8px;flex-wrap:wrap;align-items:center}figure{margin:1em 0;position:relative;aspect-ratio:16/9}img{position:absolute;width:100%;height:100%}#left{clip-path:inset(0 50% 0 0)}i{position:absolute;top:0;bottom:0;left:50%;width:2px;background:#4ae4d3}input{flex:1;min-width:80px;accent-color:#14c7b3}a{color:#60ddce}
+</style>
+<h1>ArcStudio · Концепт и реализация</h1>
+<p>1600 × 900 · Перемещайте разделитель для сравнения панелей. Сцены и язык интерфейса различаются.</p>
+<nav><button>Classic</button><button>Focus</button><button>Smart</button></nav>
+<p id="note"></p>
+<footer><a id="a">← Концепт</a><input aria-label="Доля концепта" type="range" value="50" min="0" max="100"><a id="b">Bevy →</a></footer>
+<figure><img id="right" alt="Снимок Bevy"><img id="left" alt="Исходный концепт"><i></i></figure>
+<script>
+const rows=[
+['01_Classic_Studio','classic','Выбран камыш. Сравните группировку команд сверху, ширину выделения в дереве, поля XYZ и высоту карточек.'],
+['02_Focus_Mode','focus','Кисть рельефа. Сравните размер нижней панели, расположение команд и настройки кисти справа.'],
+['03_Smart_Workspaces','smart','Ландшафт. На макете библиотека открыта, в редакторе она сворачивается. Выбранный объект занимает верх инспектора.']];
+const el=s=>document.querySelector(s),buttons=document.querySelectorAll('button');
+function select(n){const [source,shot,caption]=rows[n];
+el('#left').src=el('#a').href='../ArcStudio_'+source+'.png';
+el('#right').src=el('#b').href='screenshots/stage_original_'+shot+'.png';
+el('#note').textContent=caption;
+buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(n===j)))}
+buttons.forEach((b,n)=>b.onclick=()=>select(n));
+el('input').oninput=e=>{const x=e.target.value;el('i').style.left=x+'%';el('#left').style.clipPath='inset(0 '+(100-x)+'% 0 0)'};
+select(0);
+</script></html>

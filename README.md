@@ -9,7 +9,7 @@ https://github.com/user-attachments/assets/350c3808-5fd0-472f-8c72-ffeb1465093c
 
 English · [Русский](#русский)
 
-Originally created to build levels for an upcoming RPG, it combines procedural terrain generation with manual scene editing and a remote command protocol (`bevy_remote`), so worlds can be built by hand or by AI agents (such as Claude).
+Originally created to build levels for an upcoming RPG, it combines procedural terrain generation with manual scene editing and a remote command protocol (`bevy_remote`), so worlds can be built by hand or by AI agents (such as Codex).
 
 ![Editor](docs/screenshots/concept_visual/01_classic_1600_en.png)
 
@@ -105,7 +105,7 @@ Register inspector panels at `PanelLocation::RightInspector` to make them availa
 
 ## Quick start
 
-Prebuilt editor binaries for Windows, Linux and macOS are attached to the [v0.1.0 release](https://github.com/Zirich90/bevy_arc_studio/releases/tag/v0.1.0); each archive bundles the app with `assets/`, scenes, modules and Quillshade materials. Or build from source:
+Prebuilt editor binaries for Windows, Linux and macOS are attached to the [latest release](https://github.com/Zirich90/bevy_arc_studio/releases/latest); each archive bundles the app with `assets/`, scenes, modules and Quillshade materials. Or build from source:
 
 ```bash
 ./run.sh            # Windows: run.bat
@@ -170,7 +170,7 @@ Duck.glb: Sony Computer Entertainment Inc. (CC-BY 4.0) via Khronos glTF Sample A
 
 **ИИ-ориентированная студия процедурной 3D-среды и визуальный редактор для Bevy 0.20.**
 
-Проект создавался как рабочий инструмент для уровней моей будущей RPG. Он сочетает процедурную генерацию и ручное редактирование сцены с протоколом `bevy_remote`, поэтому локации можно собирать и мышкой, и с помощью ИИ-агентов (например, Claude).
+Проект создавался как рабочий инструмент для уровней моей будущей RPG. Он сочетает процедурную генерацию и ручное редактирование сцены с протоколом `bevy_remote`, поэтому локации можно собирать и мышкой, и с помощью ИИ-агентов (например, Codex).
 
 ![Редактор](docs/screenshots/concept_visual/04_classic_1600_ru.png)
 
@@ -238,7 +238,7 @@ Duck.glb: Sony Computer Entertainment Inc. (CC-BY 4.0) via Khronos glTF Sample A
 
 ### Быстрый старт
 
-Готовые бинарники редактора для Windows, Linux и macOS прикреплены к [релизу v0.1.0](https://github.com/Zirich90/bevy_arc_studio/releases/tag/v0.1.0); в архиве приложение вместе с `assets/`, сценами, модулями и материалами Quillshade. Или сборка из исходников:
+Готовые бинарники редактора для Windows, Linux и macOS прикреплены к [последнему релизу](https://github.com/Zirich90/bevy_arc_studio/releases/latest); в архиве приложение вместе с `assets/`, сценами, модулями и материалами Quillshade. Или сборка из исходников:
 
 ```bash
 ./run.sh            # Windows: run.bat

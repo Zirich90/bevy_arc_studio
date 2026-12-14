@@ -22,6 +22,15 @@ fn glb_file_present_and_valid() {
 
 #[test]
 fn duck_loads_and_spawns_on_terrain() {
+    model_loads_and_spawns_on_terrain(MODEL);
+}
+
+#[test]
+fn lasher_loads_and_spawns_on_terrain() {
+    model_loads_and_spawns_on_terrain("rts/lasher.glb");
+}
+
+fn model_loads_and_spawns_on_terrain(model: &str) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -37,7 +46,7 @@ fn duck_loads_and_spawns_on_terrain() {
     app.finish();
     app.cleanup();
     let server = app.world().resource::<AssetServer>().clone();
-    let scene: Handle<WorldAsset> = server.load(GltfAssetLabel::Scene(0).from_asset(MODEL));
+    let scene: Handle<WorldAsset> = server.load(GltfAssetLabel::Scene(0).from_asset(model.to_string()));
 
     let start = Instant::now();
     loop {

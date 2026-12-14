@@ -60,9 +60,7 @@ impl Plugin for GameProcessPlugin {
                 if !crate::world_io::is_reflect_path(&args.path) { return Err("expected .scn.json".into()); }
                 std::fs::metadata(&args.path).map_err(|e| e.to_string())?;
                 std::fs::metadata(format!("{}.heights", args.path)).map_err(|e| e.to_string())?;
-                crate::play_mode::cmd_set_play_mode(world, crate::studio::StudioMode::Edit)?;
-                world.resource_mut::<crate::world_io::ResumeAfterScene>().0 = true;
-                world.resource_mut::<crate::world_io::SceneIoQueue>().0.push(crate::world_io::SceneIo::Load(args.path));
+                world.resource_mut::<crate::world_io::SceneIoQueue>().0.push(crate::world_io::SceneIo::Switch(args.path));
                 Ok("scene transition queued".into())
             });
     }
@@ -131,11 +129,18 @@ fn panel(mut contexts: bevy_egui::EguiContexts, mut panel: ResMut<GamePanel>, ga
     }
     let id = bevy_egui::egui::Id::new("studio_separate_game_open");
     let mut open = ctx.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
-    bevy_egui::egui::Window::new(crate::ui::i18n::tr("Separate game", "Отдельная игра")).default_width(430.0).open(&mut open).show(ctx, |ui| {
-        use crate::ui::i18n::tr;
-        ui.label(tr("Saved scene", "Сохранённая сцена")); ui.text_edit_singleline(&mut panel.path);
-        ui.horizontal(|ui| {
-            if ui.button(tr("Launch", "Запустить")).clicked() { queue.commands.push(crate::mcp_commands::StudioCommand::Custom { name:"game.start".into(),args:serde_json::json!({"path":panel.path,"port":15704}).to_string() }); }
+    use crate::ui::{dialogs, i18n::tr};
+    use bevy_egui::egui;
+    egui::Window::new(dialogs::title(tr("Separate game", "Отдельная игра")))
+        .id(egui::Id::new("studio_separate_game")).frame(dialogs::frame(ctx))
+        .default_width(dialogs::width(ctx, 448.))
+        .default_height((ctx.viewport_rect().height() - 110.).clamp(180., 560.))
+        .max_height((ctx.viewport_rect().height() - 96.).max(180.))
+        .vscroll(true).open(&mut open).show(ctx, |ui| {
+        ui.label(tr("Saved scene", "Сохранённая сцена"));
+        ui.add(egui::TextEdit::singleline(&mut panel.path).desired_width(f32::INFINITY));
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(dialogs::primary(tr("Launch", "Запустить"))).clicked() { queue.commands.push(crate::mcp_commands::StudioCommand::Custom { name:"game.start".into(),args:serde_json::json!({"path":panel.path,"port":15704}).to_string() }); }
             if ui.button(tr("Stop", "Остановить")).clicked() { queue.commands.push(crate::mcp_commands::StudioCommand::Custom { name:"game.stop".into(),args:"{}".into() }); }
             for (label, mode) in [(tr("Pause","Пауза"),"Paused"),(tr("Resume","Продолжить"),"Playing")] { if ui.button(label).clicked() {
                 panel.request(game.port,"world.insert_resources",serde_json::json!({"resource":"bevy_arc_studio::mcp_commands::StudioCommandQueue","value":{"commands":[{"SetPlayMode":{"mode":mode}}],"log":[]}}));
@@ -145,6 +150,7 @@ fn panel(mut contexts: bevy_egui::EguiContexts, mut panel: ResMut<GamePanel>, ga
             let params = serde_json::json!({"resource":"bevy_arc_studio::mcp_commands::StudioCommandQueue","value":{"commands":[{"Custom":{"name":"scene.switch","args":serde_json::json!({"path":panel.path}).to_string()}}],"log":[]}});
             panel.request(game.port,"world.insert_resources",params);
         }
+        ui.separator();
         ui.checkbox(&mut panel.auto_refresh, tr("Refresh tree every second", "Обновлять дерево каждую секунду"));
         let refresh = ui.button(tr("Refresh live entities", "Обновить живые сущности")).clicked() || (game.child.is_some() && panel.auto_refresh && panel.pending.is_none() && panel.last_refresh.elapsed().as_secs_f32() >= 1.0);
         if refresh { panel.last_refresh = std::time::Instant::now(); panel.request(game.port,"world.query",serde_json::json!({"data":{"components":["bevy_arc_studio::props::SceneObject"],"option":["bevy_ecs::hierarchy::ChildOf","bevy_transform::components::transform::Transform"]}})); }
@@ -154,11 +160,13 @@ fn panel(mut contexts: bevy_egui::EguiContexts, mut panel: ResMut<GamePanel>, ga
                 let id = row["entity"].as_u64().unwrap_or(0);
                 let name = row["components"]["bevy_arc_studio::props::SceneObject"]["name"].as_str().unwrap_or("Entity");
                 let label = format!("{}{name} ({id})", "    ".repeat(depth));
-                if ui.selectable_label(panel.entity == id, label).clicked() { panel.entity = id; }
+                if dialogs::row(ui, &label, panel.entity == id).clicked() { panel.entity = id; }
             }
         });
         ui.horizontal(|ui| { ui.label(tr("Entity", "Сущность")); ui.add(bevy_egui::egui::DragValue::new(&mut panel.entity)); });
-        ui.text_edit_singleline(&mut panel.component); ui.text_edit_multiline(&mut panel.value);
+        ui.label(tr("Component", "Компонент"));
+        ui.add(egui::TextEdit::singleline(&mut panel.component).desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::multiline(&mut panel.value).code_editor().desired_rows(4).desired_width(f32::INFINITY));
         if ui.button(tr("Read component from game", "Прочитать компонент из игры")).clicked() {
             let params = serde_json::json!({"entity":panel.entity,"components":[panel.component.clone()]});
             panel.request(game.port,"world.get_components",params);

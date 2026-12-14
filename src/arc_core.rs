@@ -946,7 +946,7 @@ mod integration_graph_tests {
 use std::collections::HashSet;
 use std::hash::Hash;
 
-use bevy::prelude::{EulerRot, Quat, Reflect, ReflectDefault, ReflectResource, Resource, Vec2, Vec3};
+use bevy::prelude::{EulerRot, Quat, Reflect, ReflectDefault, ReflectResource, Resource, Transform, Vec2, Vec3};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -1198,6 +1198,18 @@ const LAYER_ALBEDO: [[f32; 3]; SPLAT_LAYERS] = [
 const LAYER_ROUGH: [f32; SPLAT_LAYERS] = [0.35, 0.55, 0.85, 0.80, 0.75, 0.45];
 
 impl HeightfieldGrid {
+    /// Extra height needed to place a model platform on sloped terrain.
+    pub fn platform_lift(&self, tf: Transform, half: Vec2) -> f32 {
+        let mut top = tf.translation.y;
+        for z in -4..=4 {
+            for x in -4..=4 {
+                let p = tf.transform_point(Vec3::new(x as f32 * half.x, 0., z as f32 * half.y) / 4.);
+                top = top.max(self.sample_height(p.x, p.z));
+            }
+        }
+        top - tf.translation.y
+    }
+
     pub fn new(n: usize, size: f32) -> Self {
         Self { n, size, heights: vec![0.0; n * n], erosion_mask: vec![0.0; n * n] }
     }
@@ -1251,7 +1263,9 @@ impl HeightfieldGrid {
                 let mut h = raw(x, z);
                 // organic shoreline: distance rescaled by the angular radius distortion
                 let rel = pos - lake_c;
-                let d = rel.length() * spec.lake_radius / lake_shore_radius(&np, spec, rel);
+                // lake_radius == 0 means "no lake": shore radius is 0, so avoid 0/0 NaN poisoning the whole grid
+                let shore = lake_shore_radius(&np, spec, rel);
+                let d = if shore > 0.0 { rel.length() * spec.lake_radius / shore } else { f32::INFINITY };
                 // everywhere outside the lake stays above the waterline (smooth max, no second lake)
                 let floor = spec.water_level + 1.0;
                 let k = 1.5;
@@ -1268,7 +1282,7 @@ impl HeightfieldGrid {
                 let wpath = (1.0 - smoothstep(wp, 2.0 * wp, (x - xc).abs())) * (1.0 - smoothstep(0.0, 70.0, (z - camp_c.y).abs()));
                 h = lerp(h, h_camp, 0.7 * wpath);
                 // camp clearing (applied last so it stays flat)
-                let w = 1.0 - smoothstep(spec.clearing_radius, spec.clearing_radius * 1.6, pos.distance(camp_c));
+                let w = if spec.clearing_radius > 0.0 { 1.0 - smoothstep(spec.clearing_radius, spec.clearing_radius * 1.6, pos.distance(camp_c)) } else { 0.0 };
                 h = lerp(h, h_camp, w);
                 let idx = g.idx(i, j);
                 g.heights[idx] = h.clamp(0.0, spec.max_height);
@@ -1506,6 +1520,13 @@ impl HeightfieldGrid {
 
     /// Apply one dab. Returns dirty rectangle (i0, j0, i1, j1) inclusive.
     pub fn apply_brush(&mut self, mode: BrushMode, x: f32, z: f32, radius: f32, strength: f32, dt: f32, flatten_target: f32) -> (usize, usize, usize, usize) {
+        self.apply_brush_with_hardness(mode, x, z, radius, strength, dt, flatten_target, 0.)
+    }
+
+    /// Hardness is the fraction of the radius receiving full brush strength.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_brush_with_hardness(&mut self, mode: BrushMode, x: f32, z: f32, radius: f32, strength: f32, dt: f32, flatten_target: f32, hardness: f32) -> (usize, usize, usize, usize) {
+        let inner = radius * hardness.clamp(0., 1.);
         let (cx, cz) = self.world_to_grid(x, z);
         let rg = radius / self.cell();
         let m = self.n as i32 - 1;
@@ -1518,7 +1539,8 @@ impl HeightfieldGrid {
             for i in i0..=i1 {
                 let (wx, wz) = self.grid_to_world(i as usize, j as usize);
                 let d = ((wx - x).powi(2) + (wz - z).powi(2)).sqrt();
-                let f = 1.0 - smoothstep(0.0, radius, d);
+                if d >= radius { continue; }
+                let f = if d <= inner { 1. } else { 1. - smoothstep(inner, radius, d) };
                 if f <= 0.0 {
                     continue;
                 }
@@ -2089,6 +2111,17 @@ mod tests {
 
     fn small_spec() -> WorldSpec {
         WorldSpec { resolution: 129, erosion_droplets: 0, thermal_iterations: 0, ..WorldSpec::default() }
+    }
+
+    #[test]
+    fn zero_lake_and_clearing_radii_keep_heights_finite() {
+        for lake_radius in [0.0, 32.0] {
+            for clearing_radius in [0.0, 9.0] {
+                let spec = WorldSpec { lake_radius, clearing_radius, lake_center: [0.0, 0.0], camp_center: [0.0, 0.0], lake_depth: 0.0, water_level: -100.0, ..small_spec() };
+                let g = HeightfieldGrid::generate(&spec);
+                assert!(g.heights.iter().all(|h| h.is_finite()), "radii {lake_radius}/{clearing_radius} produced NaN heights");
+            }
+        }
     }
 
     #[test]

@@ -1,0 +1,18 @@
+# Сравнение оригинальных концептов · 2026-12-05 11:18 UTC
+- Изучены ArcStudio_00_Overview.png и ArcStudio_0{1,2,3}_*.png в корне.
+- docs/original_concept_review.html объединяет три пары. Ссылки на шесть PNG и синтаксис JS проверены.
+- Linux Bevy BRP 15755, 1600×900, масштаб 1, High, отдельная конфигурация, сцена после проверки без изменений.
+- Через brp_extras/screenshot сняты и просмотрены три кадра.
+- docs/screenshots/stage_original_classic.png — выделен Reeds, XYZ и список объектов в инспекторе.
+- docs/screenshots/stage_original_focus.png — активна кисть, открыт плавающий инспектор.
+- docs/screenshots/stage_original_smart.png — Terrain, сохранено выделение Reeds.
+- Сравнивались панели, язык и содержимое 3D-сцен различаются.
+- Фон шапки Classic по пикселям PNG #171D21 → #0F1416, дерева #222A2E → #1E2326.
+- Активный Move #176E65 → #14C7B3. На макете группы действий распределены по ширине.
+- Focus требует более крупного дока и компактных тематических настроек кисти.
+- Smart сворачивает каталог при переходе в Terrain, src/ui/layout.rs:399–403.
+- Graphify содержит src_ui_studio_ui_system, узел layout отсутствует.
+- SHA-256 src/ui.rs 14c0f9eb95deb6b66afe871156200708f794f62ad9d7303125c188a73bbb5ad8
+- SHA-256 src/ui/layout.rs f50396dae1f71a5163e7f8f1d16c0008e610401d72b6faebd9567d50e9ceacce
+- Cargo check не повторялся, код редактора не менялся. BRP остановлен. R2 без изменений.
+- PASS для проверки трёх состояний. Визуальные расхождения подтверждены.

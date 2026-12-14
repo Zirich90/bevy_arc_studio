@@ -69,21 +69,27 @@ pub struct BrushState {
     pub kind: BrushKind,
     pub radius: f32,
     pub strength: f32,
+    pub hardness: f32,
     pub hover: Option<Vec3>,
 }
 
 impl Default for BrushState {
     fn default() -> Self {
-        Self { kind: BrushKind::Raise, radius: 12.0, strength: 6.0, hover: None }
+        Self { kind: BrushKind::Raise, radius: 12.0, strength: 6.0, hardness: 0., hover: None }
     }
 }
 
 /// One height-brush dab (shared by mouse sculpting and the MCP `Sculpt` command). Returns the dirty rect.
 #[allow(clippy::too_many_arguments)]
 pub fn height_dab(grid: &mut HeightfieldGrid, mode: BrushMode, x: f32, z: f32, radius: f32, strength: f32, dt: f32, target: f32, max_h: f32) -> (usize, usize, usize, usize) {
+    height_dab_with_hardness(grid, mode, x, z, radius, strength, dt, target, max_h, 0.)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn height_dab_with_hardness(grid: &mut HeightfieldGrid, mode: BrushMode, x: f32, z: f32, radius: f32, strength: f32, dt: f32, target: f32, max_h: f32, hardness: f32) -> (usize, usize, usize, usize) {
     // Raise / Lower integrate strength·dt (m/s); Smooth / Flatten blend by a per-frame factor.
     let s = if matches!(mode, BrushMode::Smooth | BrushMode::Flatten) { strength * dt * 0.8 } else { strength };
-    let rect = grid.apply_brush(mode, x, z, radius, s, dt, target);
+    let rect = grid.apply_brush_with_hardness(mode, x, z, radius, s, dt, target, hardness);
     for j in rect.1..=rect.3 {
         for i in rect.0..=rect.2 {
             let k = grid.idx(i, j);
@@ -180,7 +186,7 @@ pub(crate) fn brush_system(
         if let Some(h) = hit {
             let dt = time.delta_secs().min(0.05);
             if let Some(mode) = kind.mode() {
-                let rect = height_dab(&mut grid.0, mode, h.x, h.z, brush.radius, brush.strength, dt, st.target, spec.max_height);
+                let rect = height_dab_with_hardness(&mut grid.0, mode, h.x, h.z, brush.radius, brush.strength, dt, st.target, spec.max_height, brush.hardness);
                 if let Ok(m) = terrain.single() {
                     if let Some(mut mesh) = spawner.meshes.get_mut(&m.0) {
                         update_terrain_region(&mut mesh, &grid.0, &spec, rect);
@@ -233,6 +239,23 @@ pub(crate) fn brush_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_brush_keeps_the_smooth_profile_and_hard_edges_stay_bounded() {
+        let mut g = HeightfieldGrid::new(65, 64.);
+        let default = BrushState::default();
+        assert_eq!(default.hardness, 0.);
+        height_dab(&mut g, BrushMode::Raise, 0., 0., 8., 4., 1., 0., 10.);
+        assert_eq!(g.sample_height(0., 0.), 4.);
+        assert_eq!(g.sample_height(4., 0.), 2.);
+        for hardness in [0.5, 1.] {
+            let mut grid = HeightfieldGrid::new(65, 64.);
+            height_dab_with_hardness(&mut grid, BrushMode::Raise, 0., 0., 8., 4., 1., 0., 10., hardness);
+            assert_eq!(grid.sample_height(4., 0.), 4.);
+            assert_eq!(grid.sample_height(8., 0.), 0.);
+            assert!(grid.heights.iter().all(|h| h.is_finite() && (0.0..=4.0).contains(h)));
+        }
+    }
 
     #[test]
     fn raise_then_lower_stays_clamped_and_dirty_rect_covers_dab() {

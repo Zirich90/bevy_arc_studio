@@ -126,7 +126,7 @@ impl Plugin for Gizmo3dPlugin {
             .add_systems(Update, refresh_cloned_ids)
             .init_gizmo_group::<HandleGizmos>()
             .add_systems(Startup, setup_gizmo)
-            .add_systems(Update, (gizmo_hotkeys, gizmo_system).chain())
+            .add_systems(Update, (gizmo_hotkeys, gizmo_system.run_if(crate::ui_assets::not_placing)).chain())
             .add_systems(Update, scene_edit_hotkeys.after(gizmo_system).before(prune_selection));
     }
 }

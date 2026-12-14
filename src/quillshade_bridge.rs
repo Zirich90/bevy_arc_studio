@@ -267,13 +267,21 @@ fn binding_inspector(ui: &mut egui::Ui, value: &mut dyn bevy::reflect::PartialRe
     changed
 }
 
+// A removed binding still needs a final pass to restore the original material.
+fn needs_reconcile(bindings: Query<(), With<QuillshadeBinding>>, previous: Query<(), With<PreviousMaterial>>) -> bool {
+    !bindings.is_empty() || !previous.is_empty()
+}
+
 // Reconcile from persisted bindings after load, undo and PIE rollback, including late GLTF children.
 fn reconcile(w: &mut World) {
     let defs = w
         .resource::<crate::editor_registry::EditorRegistry>()
         .quillshade_materials
         .clone();
-    let meshes: Vec<Entity> = w.query_filtered::<Entity, With<Mesh3d>>().iter(w).collect();
+    // Unbound roots cannot inherit a material. Keep children for late GLTF loads.
+    let meshes: Vec<Entity> = w.query_filtered::<Entity, (
+        With<Mesh3d>, Or<(With<ChildOf>, With<QuillshadeBinding>, With<PreviousMaterial>)>,
+    )>().iter(w).collect();
     for e in meshes {
         let mut cursor = Some(e);
         let mut binding = None;
@@ -411,7 +419,7 @@ impl Plugin for QuillshadeBridgePlugin {
             .add_systems(Startup, load)
             .add_systems(
                 PostUpdate,
-                reconcile.before(bevy::transform::TransformSystems::Propagate),
+                reconcile.run_if(needs_reconcile).before(bevy::transform::TransformSystems::Propagate),
             );
         crate::quillshade_catalog::register(app);
         app.register_inspector_override::<QuillshadeBinding>(binding_inspector);
@@ -422,6 +430,44 @@ impl Plugin for QuillshadeBridgePlugin {
 mod tests {
     use super::*;
     use quillshade::material::materials::dir_fx::mat_hologram::{HologramMaterial, HologramParams};
+
+    #[test]
+    fn plain_meshes_skip_the_exclusive_material_pass() {
+        let mut app = App::new();
+        // No registry is installed. Entering reconcile on an unbound scene would panic.
+        app.add_systems(PostUpdate, reconcile.run_if(needs_reconcile));
+        for _ in 0..1705 {
+            app.world_mut().spawn(Mesh3d::default());
+        }
+        app.update();
+    }
+
+    #[test]
+    fn inherited_material_reaches_late_mesh_and_restores_after_last_binding() {
+        let mut app = App::new();
+        let mut registry = crate::editor_registry::EditorRegistry::default();
+        registry.quillshade_materials.push(QuillshadeMaterialDef {
+            id: "test", layout: "", defaults: vec![],
+            apply: Arc::new(|_, _, _| Ok(())),
+            remove: |_, _| {},
+            inspect: Arc::new(|_, _| None),
+        });
+        app.insert_resource(registry).add_systems(PostUpdate, reconcile.run_if(needs_reconcile));
+        let parent = app.world_mut().spawn(QuillshadeBinding {
+            material: "test".into(), ..default()
+        }).id();
+        app.update();
+        let child = app.world_mut().spawn((
+            ChildOf(parent), Mesh3d::default(), MeshMaterial3d::<StandardMaterial>::default()
+        )).id();
+        app.update();
+        assert_eq!(app.world().get::<PreviousMaterial>(child).unwrap().applied.material, "test");
+        assert!(app.world().get::<MeshMaterial3d<StandardMaterial>>(child).is_none());
+        app.world_mut().entity_mut(parent).remove::<QuillshadeBinding>();
+        app.update();
+        assert!(app.world().get::<PreviousMaterial>(child).is_none());
+        assert!(app.world().get::<MeshMaterial3d<StandardMaterial>>(child).is_some());
+    }
 
     #[test]
     fn instances_are_independent_and_rebase_without_losing_overrides() {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::arc_core::*;
 use crate::gizmo_3d::{SceneHistory, apply_states};
-use crate::props::{NextObjectId, PropAssets, SceneObject, spawn_user_prop};
+use crate::props::{NextObjectId, PreparedSpawn, PropAssets, SceneObject, spawn_user_prop};
 use crate::selection::{Deleted, EditorSelection};
 use crate::terrain_render::{TerrainGrid, TerrainMesh, build_terrain_mesh};
 use crate::water::Water;
@@ -68,6 +68,9 @@ pub struct StudioState {
     pub hide_scatter: bool,
     pub glb_name: String,
     pub scene_path: String,
+    pub scene_dirty: bool,
+    #[reflect(ignore)]
+    pub file: crate::scene_file::FileState,
     pub show_water: bool,
     pub show_grass: bool,
     pub show_stats: bool,
@@ -85,12 +88,14 @@ impl Default for StudioState {
             search: String::new(),
             hide_scatter: true,
             glb_name: String::new(),
-            scene_path: "scenes/arc_scene.scn.json".into(),
+            scene_path: String::new(),
+            scene_dirty: false,
+            file: default(),
             show_water: true,
             show_grass: true,
             show_stats: true,
             toolbar_h: 0.0,
-            status: "Ready".into(),
+            status: String::new(),
         }
     }
 }
@@ -155,10 +160,21 @@ pub struct Spawner<'w, 's> {
 
 impl Spawner<'_, '_> {
     pub fn spawn(&mut self, grid: &HeightfieldGrid, spec: &WorldSpec, kind: &str, x: f32, z: f32, yaw: f32) -> Option<(Entity, Transform)> {
-        let assets = self.assets.as_deref()?;
+        let prepared = self.prepare(kind).ok()?;
+        Some(self.spawn_prepared(grid, spec, kind, x, z, yaw, prepared))
+    }
+
+    pub(crate) fn prepare(&self, kind: &str) -> Result<Option<PreparedSpawn>, String> {
+        let prepared = self.kinds.prepare(kind)?;
+        self.assets.as_deref().ok_or("prop assets not initialized")?;
+        Ok(prepared)
+    }
+
+    pub(crate) fn spawn_prepared(&mut self, grid: &HeightfieldGrid, spec: &WorldSpec, kind: &str, x: f32, z: f32, yaw: f32, prepared: Option<PreparedSpawn>) -> (Entity, Transform) {
+        let assets = self.assets.as_deref().expect("prop assets checked during preparation");
         self.next.0 += 1;
         let pos = Vec3::new(x, grid.sample_height(x, z), z);
-        spawn_user_prop(&mut self.commands, assets, kind, pos, yaw, self.next.0, spec, grid, &mut self.meshes, &mut self.mats, &self.server, &self.kinds)
+        spawn_user_prop(&mut self.commands, assets, kind, pos, yaw, self.next.0, spec, grid, &mut self.meshes, &mut self.mats, &self.server, prepared)
     }
 }
 
@@ -179,11 +195,11 @@ impl Plugin for StudioPlugin {
     }
 }
 
-fn studio_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut studio: ResMut<StudioState>, mut req: ResMut<HistoryRequest>, mut sel: ResMut<EditorSelection>, mut egui: EguiContexts) {
+fn studio_hotkeys(projects: Option<Res<crate::projects::Projects>>, keys: Res<ButtonInput<KeyCode>>, mut studio: ResMut<StudioState>, mut req: ResMut<HistoryRequest>, mut sel: ResMut<EditorSelection>, mut egui: EguiContexts) {
     if studio.mode == StudioMode::Playing {
         sel.clear();
     }
-    if egui.ctx_mut().map(|c| c.egui_wants_keyboard_input()).unwrap_or(false) {
+    if projects.is_some_and(|p| p.visible) || studio.file.dialog != crate::scene_file::Dialog::None || egui.ctx_mut().map(|c| c.egui_wants_keyboard_input()).unwrap_or(false) {
         return;
     }
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
@@ -214,6 +230,7 @@ fn studio_hotkeys(keys: Res<ButtonInput<KeyCode>>, mut studio: ResMut<StudioStat
 
 #[allow(clippy::too_many_arguments)]
 pub fn process_history(
+    studio: Option<ResMut<StudioState>>,
     mut req: ResMut<HistoryRequest>,
     order: Res<UndoOrder>,
     mut spec: ResMut<WorldSpec>,
@@ -234,6 +251,9 @@ pub fn process_history(
     *req = HistoryRequest::default();
     let src = if undo { order.stack.last() } else { order.redo.last() };
     let Some(src) = src.copied() else { return };
+    if let Some(mut studio) = studio {
+        studio.status = if undo { "undo" } else { "redo" }.into();
+    }
     match src {
         HistSrc::World => {
             if let Some(s) = if undo { wh.undo() } else { wh.redo() } {

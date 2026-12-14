@@ -5,8 +5,14 @@ out.txt
 modules/state.json
 
 # Local shared Obsidian memory and generated code graph
-.memory/
+/.memory
 graphify-out/
+/.codex/config.toml
+/.aws/
+/.claude/
+/docs/chat/
+/ArcStudio_Layouts_*.zip
+/docs/screenshots/ArcStudio_*.zip
 __pycache__/
 
 # Local Obsidian/Graphify maintenance tools

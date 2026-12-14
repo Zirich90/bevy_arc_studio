@@ -1,0 +1,13 @@
+(
+    name: "Initiate",
+    kind: Infantry,
+    faction: Epsilon,
+    hp: 120.0,
+    speed: 4.5,
+    radius: 0.45,
+    cost: 200,
+    build_time: 4.0,
+    weapon: Some((range: 14.0, damage: 12.0, cooldown: 0.8)),
+    color: (0.55, 0.3, 0.8),
+    scale: 1.0,
+)

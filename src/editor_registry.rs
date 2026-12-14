@@ -98,6 +98,8 @@ pub struct SpawnerItem {
     pub category: &'static str,
     pub label: &'static str,
     pub spawn: SpawnFn,
+    /// Optional model preview, relative to the asset root. Placement still uses the registered callback.
+    pub preview: Option<&'static str>,
     pub owner: Option<String>,
 }
 
@@ -154,11 +156,16 @@ impl EditorRegistry {
     }
 
     pub fn register_spawner_item(&mut self, category: &'static str, label: &'static str, spawn: SpawnFn) {
+        self.register_preview(category, label, spawn, None);
+    }
+
+    fn register_preview(&mut self, category: &'static str, label: &'static str, spawn: SpawnFn, preview: Option<&'static str>) {
         if let Some(s) = self.spawners.iter_mut().find(|s| s.category == category && s.label == label) {
+            s.preview = preview;
             s.spawn = spawn;
             s.owner = self.scope.clone();
         } else {
-            self.spawners.push(SpawnerItem { category, label, spawn, owner: self.scope.clone() });
+            self.spawners.push(SpawnerItem { category, label, spawn, preview, owner: self.scope.clone() });
         }
     }
 
@@ -235,6 +242,7 @@ pub trait EditorAppExt {
     fn register_tool<M>(&mut self, def: ToolDef, update: impl IntoScheduleConfigs<ScheduleSystem, M>) -> &mut Self;
     fn register_inspector_override<T: Component + Reflect>(&mut self, f: InspectorFn) -> &mut Self;
     fn register_spawner_item(&mut self, category: &'static str, label: &'static str, spawn: SpawnFn) -> &mut Self;
+    fn register_model_spawner(&mut self, category: &'static str, label: &'static str, model: &'static str, spawn: SpawnFn) -> &mut Self;
 }
 
 fn reg_mut(app: &mut App) -> Mut<'_, EditorRegistry> {
@@ -271,6 +279,11 @@ impl EditorAppExt for App {
 
     fn register_spawner_item(&mut self, category: &'static str, label: &'static str, spawn: SpawnFn) -> &mut Self {
         reg_mut(self).register_spawner_item(category, label, spawn);
+        self
+    }
+
+    fn register_model_spawner(&mut self, category: &'static str, label: &'static str, model: &'static str, spawn: SpawnFn) -> &mut Self {
+        reg_mut(self).register_preview(category, label, spawn, Some(model));
         self
     }
 }

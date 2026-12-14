@@ -44,7 +44,7 @@ fn register_editor_items(app: &mut App) {
             .register_spawner_item("Props", "Campfire", spawn_kind("campfire"))
             .register_spawner_item("Props", "Pier", spawn_kind("pier"))
             .register_spawner_item("Props", "Lantern", spawn_kind("lantern"))
-            .register_spawner_item("Props", "Duck", spawn_kind("model:Duck.glb"))
+            .register_model_spawner("Props", "Duck", "models/Duck.glb", spawn_kind("model:Duck.glb"))
             .add_systems(Update, draw_infinite_grid);
     }
 }
@@ -108,37 +108,70 @@ fn environment_tab(ui: &mut egui::Ui, d: &mut UiData, f: &Filter, terrain: bool,
     let (mut gev, mut lev) = (Ev::default(), Ev::default());
 
     if terrain {
-        section(ui, f, "Terrain & Erosion", &["empty grid scene", "seed", "size", "resolution", "base height", "mountain height", "max height", "noise frequency", "domain warp", "erosion droplets", "thermal iterations"], |ui| {
+        let smart = d.layout.context() == Some(layout::Workspace::Terrain);
+        let erosion_controls = |ui: &mut egui::Ui, f: &Filter, ev: &mut Ev, geo: &mut WorldSpec| {
+            srow(ui, f, ev, "erosion droplets", &mut geo.erosion_droplets, 0..=150_000);
+            srow(ui, f, ev, "thermal iterations", &mut geo.thermal_iterations, 0..=80);
+        };
+        let generation = |ui: &mut egui::Ui, gev: &mut Ev, geo: &mut WorldSpec| {
+            if f.ok("seed") || f.ok(i18n::shown("seed")) {
+                ui.horizontal(|ui| {
+                    let input = egui::DragValue::new(&mut geo.seed).speed(1.0);
+                    parameter_label(ui, i18n::shown("seed"));
+                    gev.note(&ui.add_sized([ui.available_width(), 30.], input));
+                });
+            }
+            srow(ui, f, gev, "size", &mut geo.size, 64.0..=1024.0);
+            srow(ui, f, gev, "resolution", &mut geo.resolution, 65..=513);
+            srow(ui, f, gev, "base height", &mut geo.base_height, 0.0..=60.0);
+        };
+        if smart {
+            let active = d.studio.tool == TOOL_TERRAIN_BRUSH;
+            let compact = terrain_spacing(ui);
+            let searching = !f.0.is_empty();
+            generation_section(ui, active && compact, searching, |ui| generation(ui, &mut gev, &mut geo));
+            if !compact { ui.separator(); }
+            if brush_section(ui, active, searching, |ui| brush_controls(ui, d, f, compact)) {
+                d.reg.activate_tool(&mut d.studio, crate::editor_registry::TOOL_SELECT);
+            }
+            if !compact { ui.separator(); }
+        }
+        let group = |ui: &mut egui::Ui, title: &str, labels: &[&str], body: &mut dyn FnMut(&mut egui::Ui)| {
+            if smart {
+                collapsing(ui, egui::CollapsingHeader::new(i18n::shown(title))
+                    .id_salt(("smart_terrain", title, !f.0.is_empty()))
+                    .open((!f.0.is_empty()).then_some(true)), body);
+            } else {
+                section(ui, f, title, labels, |ui| body(ui));
+            }
+        };
+        let noise = if smart { tr("Noise and deformation", "Шум и деформации") } else { "Terrain & Erosion" };
+        group(ui, noise, &["empty grid scene", "seed", "size", "resolution", "base height", "mountain height", "max height", "noise frequency", "domain warp", "erosion droplets", "thermal iterations"], &mut |ui| {
             let empty_label = tr("empty grid scene (no terrain, lake or props)", "пустая сетка (без рельефа, озера и объектов)");
             if f.ok("empty grid scene") || f.ok(empty_label) {
                 let mut empty = !geo.terrain_enabled;
                 gev.note(&ui.checkbox(&mut empty, empty_label));
                 geo.terrain_enabled = !empty;
             }
-            if f.ok("seed") || f.ok(i18n::shown("seed")) {
-                ui.horizontal(|ui| {
-                    ui.label(i18n::shown("seed"));
-                    gev.note(&ui.add(egui::DragValue::new(&mut geo.seed).speed(1.0)));
-                });
-            }
-            srow(ui, f, &mut gev, "size", &mut geo.size, 64.0..=1024.0);
-            srow(ui, f, &mut gev, "resolution", &mut geo.resolution, 65..=513);
-            srow(ui, f, &mut gev, "base height", &mut geo.base_height, 0.0..=60.0);
+            if !smart { generation(ui, &mut gev, &mut geo); }
             srow(ui, f, &mut gev, "mountain height", &mut geo.mountain_height, 0.0..=150.0);
             srow(ui, f, &mut gev, "max height", &mut geo.max_height, 20.0..=200.0);
             srow(ui, f, &mut gev, "noise frequency", &mut geo.noise_frequency, 0.5..=8.0);
             srow(ui, f, &mut gev, "domain warp", &mut geo.warp_amount, 0.0..=0.5);
-            srow(ui, f, &mut gev, "erosion droplets", &mut geo.erosion_droplets, 0..=150_000);
-            srow(ui, f, &mut gev, "thermal iterations", &mut geo.thermal_iterations, 0..=80);
+            if !smart {
+                erosion_controls(ui, f, &mut gev, &mut geo);
+            }
         });
-        section(ui, f, "Biome Foliage", &["forest density", "boulder density", "grass density"], |ui| {
+        if smart {
+            group(ui, tr("Hydraulic and thermal erosion", "Гидравлическая и тепловая эрозия"), &[],
+                &mut |ui| erosion_controls(ui, f, &mut gev, &mut geo));
+        }
+        group(ui, "Biome Foliage", &["forest density", "boulder density", "grass density"], &mut |ui| {
             srow(ui, f, &mut gev, "forest density", &mut geo.forest_density, 0.0..=1.0);
             srow(ui, f, &mut gev, "boulder density", &mut geo.boulder_density, 0.0..=1.0);
             srow(ui, f, &mut gev, "grass density", &mut geo.grass_density, 0.0..=1.0);
         });
-    }
-    if world {
-        section(ui, f, "Lake & Water", &["lake x", "lake z", "lake radius", "lake depth", "water level", "shore foam", "camp x", "camp z", "clearing radius"], |ui| {
+        group(ui, "Lake & Water", &["lake x", "lake z", "lake radius", "lake depth", "water level", "shore foam", "camp x", "camp z", "clearing radius"], &mut |ui| {
             srow(ui, f, &mut gev, "lake x", &mut geo.lake_center[0], -120.0..=120.0);
             srow(ui, f, &mut gev, "lake z", &mut geo.lake_center[1], -120.0..=120.0);
             srow(ui, f, &mut gev, "lake radius", &mut geo.lake_radius, 5.0..=80.0);
@@ -150,9 +183,11 @@ fn environment_tab(ui: &mut egui::Ui, d: &mut UiData, f: &Filter, terrain: bool,
             srow(ui, f, &mut gev, "camp z", &mut geo.camp_center[1], -120.0..=120.0);
             srow(ui, f, &mut gev, "clearing radius", &mut geo.clearing_radius, 3.0..=30.0);
         });
+    }
+    if world {
         section(ui, f, "Sun & Atmosphere", &["time of day", "auto sun", "sun speed", "sun intensity", "shadows", "bloom", "reflections"], |ui| {
             if f.ok("time of day") || f.ok(i18n::shown("time of day")) {
-                let r = ui.add(egui::Slider::new(&mut live.time_of_day, 0.0..=24.0).text(i18n::shown("time of day")).custom_formatter(|v, _| hhmm(v as f32)));
+                let r = parameter(ui, i18n::shown("time of day"), egui::Slider::new(&mut live.time_of_day, 0.0..=24.0).custom_formatter(|v, _| hhmm(v as f32)));
                 lev.note(&r);
             }
             crow(ui, f, &mut lev, "auto sun", &mut live.auto_sun);
@@ -165,7 +200,7 @@ fn environment_tab(ui: &mut egui::Ui, d: &mut UiData, f: &Filter, terrain: bool,
         section(ui, f, "Fog & God Rays", &["fog", "fog density", "fog color", "god rays"], |ui| {
             crow(ui, f, &mut lev, "fog", &mut live.fog_enabled);
             if f.ok("fog density") || f.ok(i18n::shown("fog density")) {
-                lev.note(&ui.add(egui::Slider::new(&mut live.fog_density, 0.0..=0.03).text(i18n::shown("fog density")).fixed_decimals(4)));
+                lev.note(&parameter(ui, i18n::shown("fog density"), egui::Slider::new(&mut live.fog_density, 0.0..=0.03).fixed_decimals(4)));
             }
             if f.ok("fog color") || f.ok(i18n::shown("fog color")) {
                 ui.horizontal(|ui| {
@@ -214,8 +249,135 @@ fn environment_tab(ui: &mut egui::Ui, d: &mut UiData, f: &Filter, terrain: bool,
 
 // ───────────────────────────── Terrain Brushes ─────────────────────────────
 
+// The bottom catalog can reduce the visible inspector even on a wide monitor.
+fn terrain_spacing(ui: &mut egui::Ui) -> bool {
+    let height = ui.clip_rect().height();
+    let compact = height < 590.;
+    let spacing = ui.spacing_mut();
+    spacing.item_spacing.y = if compact { 3. } else if height < 650. { 6. } else { 9. };
+    if compact { spacing.button_padding.y = 3.; }
+    compact
+}
+
+// Keep the short active layout independent of the user's normal generation fold.
+fn generation_section(ui: &mut egui::Ui, folded: bool, searching: bool, body: impl FnOnce(&mut egui::Ui)) {
+    collapsing(ui, egui::CollapsingHeader::new(tr("World generation", "Генерация мира"))
+        .id_salt(("world_generation", folded, searching))
+        .default_open(!folded || searching)
+        .open(searching.then_some(true)), body);
+}
+
+fn brush_section(ui: &mut egui::Ui, active: bool, searching: bool, body: impl FnOnce(&mut egui::Ui)) -> bool {
+    let id = ui.make_persistent_id(("terrain_brush_section", searching));
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    let (mut toggle, mut finish) = (false, false);
+    let mut header = state.show_header(ui, |ui| {
+        toggle = heading_label(ui, egui::Label::new(tr("Terrain brushes", "Кисти рельефа")).sense(egui::Sense::click()), None).clicked();
+        if active {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                finish = ui.button(tr("Finish (Q)", "Завершить (Q)"))
+                    .on_hover_text(tr("Finish brushing (Q)", "Завершить работу кистью (Q)")).clicked();
+            });
+        }
+    });
+    if toggle { header.toggle(); }
+    if searching { header.set_open(true); }
+    header.body(body);
+    finish
+}
+
+fn brush_grid(ui: &mut egui::Ui, f: &Filter, selected: Option<BrushKind>, sculpt: bool) -> Option<BrushKind> {
+    let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.;
+    let height = if sculpt && layout::spacious(ui.ctx().viewport_rect().size()) { 38. } else { 34. };
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        for k in BrushKind::ALL {
+            if k.mode().is_some() != sculpt { continue; }
+            let name = i18n::label(k.label());
+            if (f.ok(k.label()) || f.ok(name)) && ui.add_sized([width, height],
+                egui::Button::new(name).selected(selected == Some(k))).clicked() {
+                clicked = Some(k);
+            }
+        }
+    });
+    clicked
+}
+
+fn brush_parameters(ui: &mut egui::Ui, roomy_focus: bool, rows: impl FnOnce(&mut egui::Ui)) {
+    if roomy_focus {
+        // Inset only the parameter block. Keep the numeric fields aligned at the right edge.
+        egui::Frame::NONE.inner_margin(egui::Margin { left: 8, ..default() }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 16.;
+            rows(ui);
+        });
+    } else {
+        rows(ui);
+    }
+}
+
+fn brush_controls(ui: &mut egui::Ui, d: &mut UiData, f: &Filter, compact: bool) {
+    let mut kind = d.brush.kind;
+    let smart = d.layout.context() == Some(layout::Workspace::Terrain);
+    let active = d.studio.tool == TOOL_TERRAIN_BRUSH;
+    let roomy_focus = !smart && layout::spacious(ui.ctx().viewport_rect().size());
+    if !smart && !roomy_focus {
+        ui.weak(tr("Shape the terrain", "Изменить форму ландшафта"));
+        ui.add_space(6.);
+    }
+    let selected = (!smart || active).then_some(kind);
+    let mut clicked = if roomy_focus {
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 8.;
+            brush_grid(ui, f, selected, true)
+        }).inner
+    } else {
+        brush_grid(ui, f, selected, true)
+    };
+    if !smart { ui.separator(); }
+    let (mut radius, mut strength) = (d.brush.radius, d.brush.strength);
+    let row = |ui: &mut egui::Ui, label: &str, value: &mut f32, range| {
+        parameter(ui, label, egui::Slider::new(value, range).max_decimals(2).clamping(egui::SliderClamping::Edits));
+    };
+    let hardness = kind.mode().is_some() && (f.ok("hardness") || f.ok("жёсткость"));
+    brush_parameters(ui, roomy_focus, |ui| {
+        if f.ok("brush radius") || f.ok(i18n::shown("Brush Radius (m)")) {
+            row(ui, tr("Radius (m)", "Радиус (м)"), &mut radius, 2.0..=45.0);
+        }
+        if kind.mode().is_some() && (f.ok("strength") || f.ok(i18n::shown("Strength"))) {
+            row(ui, i18n::shown("Strength"), &mut strength, 0.5..=20.0);
+        }
+        if hardness && !compact {
+            row(ui, tr("Hardness", "Жёсткость"), &mut d.brush.hardness, 0.0..=1.0);
+        }
+    });
+    if !smart { ui.separator(); }
+    let title = tr("Advanced settings", "Дополнительные параметры");
+    let mut advanced = egui::CollapsingHeader::new(title).id_salt("brush_advanced");
+    if !f.0.is_empty() || selected.is_some_and(|k| k.mode().is_none()) {
+        advanced = advanced.open(Some(true));
+    }
+    collapsing(ui, advanced, |ui| {
+        if hardness && compact {
+            row(ui, tr("Hardness", "Жёсткость"), &mut d.brush.hardness, 0.0..=1.0);
+        }
+        clicked = clicked.or_else(|| brush_grid(ui, f, selected, false));
+        brush_help(ui, d);
+    });
+    if let Some(next) = clicked {
+        kind = next;
+        if smart && !active { d.reg.activate_tool(&mut d.studio, TOOL_TERRAIN_BRUSH); }
+    }
+    if (kind, radius, strength) != (d.brush.kind, d.brush.radius, d.brush.strength) {
+        d.queue.push(Cmd::SetBrush { kind, radius, strength });
+    }
+}
+
 fn brushes_tab(ui: &mut egui::Ui, d: &mut UiData, f: &Filter) {
-    ui.label(egui::RichText::new(i18n::shown("Brush")).strong().color(TEAL));
+    if d.layout.active() == layout::Layout::Focus {
+        brush_controls(ui, d, f, false);
+        return;
+    }
+    heading(ui, egui::RichText::new(i18n::shown("Brush")).color(TEAL));
     ui.horizontal_wrapped(|ui| {
         for k in BrushKind::ALL {
             let name = i18n::label(k.label());
@@ -225,13 +387,20 @@ fn brushes_tab(ui: &mut egui::Ui, d: &mut UiData, f: &Filter) {
         }
     });
     let (mut r, mut s) = (d.brush.radius, d.brush.strength);
-    if f.ok("brush radius") && ui.add(egui::Slider::new(&mut r, 2.0..=45.0).text(i18n::shown("Brush Radius (m)"))).changed() {
+    if f.ok("brush radius") && parameter(ui, i18n::shown("Brush Radius (m)"), egui::Slider::new(&mut r, 2.0..=45.0)).changed() {
         d.queue.push(Cmd::SetBrush { kind: d.brush.kind, radius: r, strength: d.brush.strength });
     }
-    if f.ok("strength") && ui.add(egui::Slider::new(&mut s, 0.5..=20.0).text(i18n::shown("Strength"))).changed() {
+    if f.ok("strength") && parameter(ui, i18n::shown("Strength"), egui::Slider::new(&mut s, 0.5..=20.0)).changed() {
         d.queue.push(Cmd::SetBrush { kind: d.brush.kind, radius: d.brush.radius, strength: s });
     }
+    if d.brush.kind.mode().is_some() && (f.ok("hardness") || f.ok("жёсткость")) {
+        parameter(ui, tr("Hardness", "Жёсткость"), egui::Slider::new(&mut d.brush.hardness, 0.0..=1.0));
+    }
     ui.separator();
+    brush_help(ui, d);
+}
+
+fn brush_help(ui: &mut egui::Ui, d: &UiData) {
     let help = match d.brush.kind {
         BrushKind::Raise => tr("Hold LMB on the terrain: raises ground (m/s = Strength).", "Удерживайте ЛКМ на рельефе: подъём грунта (м/с = Сила)."),
         BrushKind::Lower => tr("Hold LMB: digs the ground.", "Удерживайте ЛКМ: копает грунт."),
@@ -254,6 +423,197 @@ fn brushes_tab(ui: &mut egui::Ui, d: &mut UiData, f: &Filter) {
 mod tests {
     use super::*;
     use crate::editor_registry::EditorRegistry;
+
+    #[test]
+    fn focus_brush_rows_follow_the_reference_without_changing_compact_controls() {
+        let ctx = egui::Context::default();
+        apply_style(&ctx, 100);
+        for (roomy, offset, stride) in [(true, 8., 44.), (false, 0., 34.)] {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.set_width(374.);
+                let left = ui.cursor().left();
+                let mut rows = Vec::new();
+                brush_parameters(ui, roomy, |ui| {
+                    assert_eq!(ui.cursor().left(), left + offset);
+                    for label in ["Radius", "Strength", "Hardness"] {
+                        let mut v = 0.5;
+                        rows.push(parameter(ui, label, egui::Slider::new(&mut v, 0.0..=1.0)).rect);
+                    }
+                });
+                for pair in rows.windows(2) {
+                    assert_eq!(pair[1].center().y - pair[0].center().y, stride);
+                    assert_eq!(pair[1].x_range(), pair[0].x_range());
+                }
+                assert_eq!(ui.spacing().item_spacing.y, 6.);
+                assert!(ui.min_rect().width() <= 375.);
+            }).drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn compact_active_brush_leaves_the_foliage_header_above_the_catalog() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 720.))),
+            ..default()
+        };
+        ctx.run_ui(input, |ui| {
+            ui.set_width(346.);
+            let viewport = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(346., 300.));
+            ui.set_clip_rect(viewport);
+            ui.spacing_mut().interact_size.y = 22.;
+            ui.spacing_mut().button_padding.y = 5.;
+            assert!(terrain_spacing(ui));
+            generation_section(ui, true, false, |_| panic!("generation should start folded"));
+            brush_section(ui, true, false, |ui| {
+                brush_grid(ui, &Filter(String::new()), Some(BrushKind::Raise), true);
+                let mut value = 1.;
+                for label in ["Радиус (м)", "Сила"] {
+                    parameter(ui, label, egui::Slider::new(&mut value, 0.0..=10.0));
+                }
+                ui.collapsing("Дополнительные параметры", |_| {});
+            });
+            for title in ["Шум и деформации", "Гидравлическая и тепловая эрозия", "Растительность биома"] {
+                let header = ui.collapsing(title, |_| {}).header_response.rect;
+                assert!(header.bottom() <= viewport.bottom(), "{title}: {header:?} outside {viewport:?}");
+            }
+        }).drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn smart_titles_have_one_extra_ink_pass_but_controls_and_content_do_not() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            generation_section(ui, false, false, |ui| { ui.label("Seed"); });
+            brush_section(ui, true, false, |ui| { ui.label("Radius"); });
+        });
+        out.textures_delta.clear();
+        let count = |label: &str| out.shapes.iter().filter(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)
+        }).count();
+        for title in [tr("World generation", "Генерация мира"), tr("Terrain brushes", "Кисти рельефа")] {
+            assert_eq!(count(title), 2, "{title}");
+        }
+        for label in ["Seed", "Radius", tr("Finish (Q)", "Завершить (Q)")] {
+            assert_eq!(count(label), 1, "{label}");
+        }
+        out.drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn compact_generation_reopens_for_search_and_restores_independent_folds() {
+        let ctx = egui::Context::default();
+        for (short, search, expected) in [(false,false,true), (true,false,false), (true,true,true),
+                                         (true,false,false), (false,false,true)] {
+            let mut visible = false;
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                generation_section(ui, short, search, |_| visible = true);
+            }).drop_without_applying_deltas();
+            assert_eq!(visible, expected);
+        }
+    }
+
+    #[test]
+    fn brush_exit_stays_in_header_and_does_not_activate_on_draw() {
+        for width in [263., 310., 346.] {
+            let ctx = egui::Context::default();
+            let mut heights = Vec::new();
+            for active in [false, true] {
+                ctx.run_ui(egui::RawInput::default(), |ui| {
+                    ui.set_width(width);
+                    let mut drew_body = false;
+                    assert!(!brush_section(ui, active, false, |ui| {
+                        drew_body = true;
+                        ui.allocate_space(egui::vec2(60., 34.));
+                    }));
+                    assert!(drew_body);
+                    assert!(ui.min_rect().width() <= width + 1.);
+                    heights.push(ui.min_rect().height());
+                }).drop_without_applying_deltas();
+            }
+            assert!((heights[1] - heights[0]).abs() <= 8.);
+        }
+    }
+
+    #[test]
+    fn concept_brush_grid_keeps_object_tools_in_advanced_settings() {
+        let ctx = egui::Context::default();
+        for (screen, sculpt, gap, expected) in [
+            (egui::vec2(1280., 720.), true, 6., 74.),
+            (egui::vec2(1600., 900.), true, 12., 88.),
+            (egui::vec2(1600., 900.), false, 12., 34.),
+        ] {
+            let mut height = 0.;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)),
+                ..default()
+            };
+            ctx.run_ui(input, |ui| {
+                ui.set_width(310.);
+                ui.spacing_mut().item_spacing.y = gap;
+                brush_grid(ui, &Filter(String::new()), None, sculpt);
+                height = ui.min_rect().height();
+            }).drop_without_applying_deltas();
+            assert_eq!(height, expected, "{screen:?}, sculpt={sculpt}");
+        }
+    }
+
+    #[test]
+    fn inspector_slider_has_a_small_teal_knob_and_a_full_height_drag_target() {
+        let ctx = egui::Context::default();
+        let mut resolution = 257_u32;
+        let mut pointer = egui::pos2(0., 0.);
+        for step in 0..4 {
+            let mut events = vec![egui::Event::PointerMoved(pointer)];
+            if step == 1 || step == 3 {
+                events.push(egui::Event::PointerButton {
+                    pos: pointer, button: egui::PointerButton::Primary, pressed: step == 1, modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut ev = Ev::default();
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                ui.set_width(310.);
+                ui.spacing_mut().interact_size.y = 22.;
+                srow(ui, &Filter(String::new()), &mut ev, "resolution", &mut resolution, 65..=513);
+            });
+            output.textures_delta.clear();
+            if step == 0 {
+                let knob = output.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.stroke.color == TEAL => Some(c),
+                    _ => None,
+                }).expect("terrain slider knob");
+                assert_eq!((knob.radius, knob.fill, knob.stroke.width), (5., TEXT, 2.));
+                assert_eq!(resolution, 257);
+                pointer = knob.center + egui::vec2(0., 8.);
+            } else if step == 1 {
+                pointer.x += 32.;
+            } else if step == 2 {
+                assert!(ev.changed && !ev.finish && resolution > 257);
+            } else {
+                assert!(ev.finish);
+            }
+            output.drop_without_applying_deltas();
+        }
+    }
+
+    #[test]
+    fn idle_water_panel_preserves_the_scene_revision() {
+        use crate::{water::WaterBodies, mcp_commands::StudioCommandQueue};
+        let mut world = World::new();
+        world.init_resource::<WaterBodies>();
+        let mut state = bevy::ecs::system::SystemState::<ResMut<WaterBodies>>::new(&mut world);
+        world.clear_trackers();
+        let mut water = state.get_mut(&mut world).unwrap();
+        let mut queue = StudioCommandQueue::default();
+        let tick = water.last_changed();
+        egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            water_bodies_ui(ui, &mut water, &mut queue, 1.);
+        }).drop_without_applying_deltas();
+        assert!(queue.commands.is_empty());
+        assert_eq!(tick, water.last_changed());
+        water.picking = true;
+        assert_ne!(tick, water.last_changed());
+    }
 
     #[test]
     fn world_module_registers_panels_tool_and_spawners() {
@@ -282,9 +642,10 @@ mod tests {
 }
 
 /// Per-body water levels: pick a basin on the terrain and set its level without touching the global one.
-fn water_bodies_ui(ui: &mut egui::Ui, w: &mut crate::water::WaterBodies, queue: &mut crate::mcp_commands::StudioCommandQueue, global_level: f32) {
+// Keep Bevy change detection lazy: drawing the panel must not trigger a scene digest.
+fn water_bodies_ui(ui: &mut egui::Ui, w: &mut ResMut<crate::water::WaterBodies>, queue: &mut crate::mcp_commands::StudioCommandQueue, global_level: f32) {
     ui.separator();
-    ui.label(egui::RichText::new(tr("Water bodies (own level, global level untouched)", "Водоёмы (свой уровень, общий не меняется)")).strong().color(TEAL));
+    heading(ui, egui::RichText::new(tr("Water bodies (own level, global level untouched)", "Водоёмы (свой уровень, общий не меняется)")).color(TEAL));
     ui.horizontal(|ui| {
         if chip(ui, w.picking, if w.picking { tr("Click terrain... (Esc cancels)", "Кликните рельеф... (Esc — отмена)") } else { tr("Pick water body", "Выбрать водоём") }).clicked() {
             w.picking = !w.picking;
@@ -306,7 +667,7 @@ fn water_bodies_ui(ui: &mut egui::Ui, w: &mut crate::water::WaterBodies, queue: 
     }
     if let Some(i) = w.selected.filter(|&i| i < w.items.len()) {
         let (seed, mut lvl) = (w.items[i].seed, w.items[i].level);
-        if ui.add(egui::Slider::new(&mut lvl, 0.0..=40.0).text(tr("body level", "уровень водоёма"))).changed() {
+        if parameter(ui, tr("body level", "уровень водоёма"), egui::Slider::new(&mut lvl, 0.0..=40.0)).changed() {
             queue.push(crate::mcp_commands::StudioCommand::SetWaterBody { x: seed[0], z: seed[1], level: Some(lvl) });
         }
         ui.weak(format!("{} {global_level:.1} {}", tr("global level", "общий уровень"), tr("stays as is", "не меняется")));

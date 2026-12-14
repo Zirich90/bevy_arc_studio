@@ -44,6 +44,67 @@ pub struct SceneObject {
     pub aabb_half_extents: Vec3,
 }
 
+/// Sparse local scale edits for generated objects, which have no UserProp in the scene file.
+#[derive(Resource, Default, Reflect, Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[reflect(Resource, Default, Serialize, Deserialize)]
+pub(crate) struct ScatterScales(pub std::collections::BTreeMap<String, Vec3>);
+
+#[derive(Component)]
+struct ScatterOrigin {
+    kind: ScatterKind,
+    xz: Vec2,
+    scale: f32,
+}
+
+impl ScatterOrigin {
+    fn key(&self) -> String {
+        format!("{:?}:{:08x}:{:08x}", self.kind, self.xz.x.to_bits(), self.xz.y.to_bits())
+    }
+
+    fn restored(&self, edits: &ScatterScales) -> Vec3 {
+        if !edits.0.is_empty() && let Some(&scale) = edits.0.get(&self.key()) && scale.is_finite() {
+            return scale;
+        }
+        Vec3::splat(self.scale)
+    }
+}
+
+fn track_scatter_scales(
+    changed: Query<(&ScatterOrigin, Ref<Transform>), Changed<Transform>>,
+    mut edits: ResMut<ScatterScales>,
+    studio: Option<Res<crate::studio::StudioState>>,
+) {
+    if studio.is_some_and(|s| s.mode.in_session()) { return; }
+    for (origin, tf) in &changed {
+        if tf.is_added() || !tf.scale.is_finite() || tf.scale == origin.restored(&edits) { continue; }
+        if tf.scale == Vec3::splat(origin.scale) {
+            edits.0.remove(&origin.key());
+        } else {
+            edits.0.insert(origin.key(), tf.scale);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn local_scale_edits_are_sparse_and_undo_restores_the_generator() {
+    let mut app = App::new();
+    app.init_resource::<ScatterScales>().add_systems(Update, track_scatter_scales);
+    let origin = |kind| ScatterOrigin { kind, xz: Vec2::new(3., 5.), scale: 1. };
+    let id = app.world_mut().spawn((origin(ScatterKind::Reed), Transform::IDENTITY)).id();
+    app.update();
+    assert!(app.world().resource::<ScatterScales>().0.is_empty());
+    let changed = Vec3::new(0.7, 1.5, 0.7);
+    app.world_mut().get_mut::<Transform>(id).unwrap().scale = changed;
+    app.update();
+    let edits = app.world().resource::<ScatterScales>();
+    assert_eq!(origin(ScatterKind::Reed).restored(edits), changed);
+    assert_eq!(origin(ScatterKind::Grass).restored(edits), Vec3::ONE);
+    app.world_mut().get_mut::<Transform>(id).unwrap().scale = Vec3::ONE;
+    app.update();
+    assert!(app.world().resource::<ScatterScales>().0.is_empty());
+}
+
 /// Marks everything the props system owns and may despawn on terrain rebuild.
 #[derive(Component, Clone)]
 pub struct PropRoot;
@@ -90,7 +151,7 @@ pub struct PropAssets {
     rocks: Vec<Handle<Mesh>>,
     grass: Vec<Handle<Mesh>>,
     reeds: Vec<Handle<Mesh>>,
-    tent: Handle<Mesh>,
+    pub(crate) tent: Handle<Mesh>,
     flame_cone: Handle<Mesh>,
     spark_mesh: Handle<Mesh>,
     mats: Palette,
@@ -108,6 +169,8 @@ pub struct SpawnCtx<'a, 'w, 's> {
     pub meshes: &'a mut Assets<Mesh>,
     pub mats: &'a mut Assets<StandardMaterial>,
     pub server: &'a AssetServer,
+    /// Heightfield used for this spawn, including freshly generated maps.
+    pub grid: &'a HeightfieldGrid,
     /// Spawn transform (terrain point + yaw).
     pub tf: Transform,
     /// Id reserved for this object's `SceneObject`.
@@ -121,11 +184,12 @@ impl SpawnCtx<'_, '_, '_> {
     }
 }
 
-pub type SpawnHandler = Arc<dyn Fn(&mut SpawnCtx<'_, '_, '_>, &str) -> Option<Entity> + Send + Sync>;
+pub(crate) type PreparedSpawn = Box<dyn FnOnce(&mut SpawnCtx<'_, '_, '_>) -> Entity>;
+type SpawnHandler = Arc<dyn Fn(&str) -> Result<PreparedSpawn, String> + Send + Sync>;
 
-/// Spawn handlers for `UserProp::kind` strings the editor does not know itself (`SpawnObject { kind }`).
-/// A key ending in `:` matches by prefix (`"actor:"` handles `"actor:hero_fighter"`), any other key matches exactly.
-/// Handlers of an inactive module (see `modules`) are skipped.
+/// Spawn handlers for module-provided kinds. Keys ending in `:` match a prefix.
+/// Preparation can fail, but must not mutate the scene. It owns the loaded template so
+/// the spawn step cannot fail or re-read a file after scene replacement has begun.
 #[derive(Resource, Default, Clone)]
 pub struct SpawnKinds {
     entries: Vec<(&'static str, SpawnHandler, Option<String>)>,
@@ -134,28 +198,71 @@ pub struct SpawnKinds {
 }
 
 impl SpawnKinds {
-    pub fn register(&mut self, key: &'static str, handler: SpawnHandler) {
+    fn register(&mut self, key: &'static str, handler: SpawnHandler) {
         match self.entries.iter_mut().find(|(k, ..)| *k == key) {
             Some(e) => (e.1, e.2) = (handler, self.scope.clone()),
             None => self.entries.push((key, handler, self.scope.clone())),
         }
     }
 
-    pub fn find(&self, kind: &str) -> Option<SpawnHandler> {
-        self.entries
-            .iter()
-            .find(|(k, _, o)| (if k.ends_with(':') { kind.starts_with(k) } else { kind == *k }) && o.as_ref().is_none_or(|o| !self.inactive.contains(o)))
-            .map(|(_, h, _)| h.clone())
+    pub(crate) fn prepare(&self, kind: &str) -> Result<Option<PreparedSpawn>, String> {
+        if matches!(kind, "pine" | "boulder" | "campfire" | "pier" | "lantern" | "level" | "prefab")
+            || kind.starts_with("model:")
+        {
+            return Ok(None);
+        }
+        let (_, handler, _) = self.entries.iter()
+            .find(|(k, _, o)| (if k.ends_with(':') { kind.starts_with(k) } else { kind == *k })
+                && o.as_ref().is_none_or(|o| !self.inactive.contains(o)))
+            .ok_or_else(|| format!("unknown or inactive spawn kind '{kind}'"))?;
+        handler(kind).map(Some).map_err(|err| format!("spawn kind '{kind}': {err}"))
     }
 }
 
 pub trait SpawnKindAppExt {
-    fn register_spawn_kind(&mut self, key: &'static str, handler: impl Fn(&mut SpawnCtx<'_, '_, '_>, &str) -> Option<Entity> + Send + Sync + 'static) -> &mut Self;
+    fn register_spawn_kind(
+        &mut self,
+        key: &'static str,
+        spawn: impl Fn(&mut SpawnCtx<'_, '_, '_>, &str) -> Entity + Send + Sync + 'static,
+    ) -> &mut Self;
+
+    /// `load` receives the kind suffix and returns the validated data needed by `spawn`.
+    fn register_template_spawn_kind<T: 'static>(
+        &mut self,
+        key: &'static str,
+        load: impl Fn(&str) -> Result<T, String> + Send + Sync + 'static,
+        spawn: impl Fn(&mut SpawnCtx<'_, '_, '_>, &str, T) -> Entity + Send + Sync + 'static,
+    ) -> &mut Self;
 }
 
 impl SpawnKindAppExt for App {
-    fn register_spawn_kind(&mut self, key: &'static str, handler: impl Fn(&mut SpawnCtx<'_, '_, '_>, &str) -> Option<Entity> + Send + Sync + 'static) -> &mut Self {
-        self.world_mut().get_resource_or_insert_with(SpawnKinds::default).register(key, Arc::new(handler));
+    fn register_spawn_kind(
+        &mut self,
+        key: &'static str,
+        spawn: impl Fn(&mut SpawnCtx<'_, '_, '_>, &str) -> Entity + Send + Sync + 'static,
+    ) -> &mut Self {
+        let spawn = Arc::new(spawn);
+        self.world_mut().get_resource_or_insert_with(SpawnKinds::default).register(key, Arc::new(move |kind| {
+            let kind = kind.to_owned();
+            let spawn = spawn.clone();
+            Ok(Box::new(move |ctx| spawn(ctx, &kind)))
+        }));
+        self
+    }
+
+    fn register_template_spawn_kind<T: 'static>(
+        &mut self,
+        key: &'static str,
+        load: impl Fn(&str) -> Result<T, String> + Send + Sync + 'static,
+        spawn: impl Fn(&mut SpawnCtx<'_, '_, '_>, &str, T) -> Entity + Send + Sync + 'static,
+    ) -> &mut Self {
+        let spawn = Arc::new(spawn);
+        self.world_mut().get_resource_or_insert_with(SpawnKinds::default).register(key, Arc::new(move |kind| {
+            let name = kind[key.len()..].to_owned();
+            let template = load(&name)?;
+            let spawn = spawn.clone();
+            Ok(Box::new(move |ctx| spawn(ctx, &name, template)))
+        }));
         self
     }
 }
@@ -166,6 +273,9 @@ impl Plugin for PropsPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<SceneObject>()
             .register_type::<ObjectCategory>()
+            .register_type::<ScatterScales>()
+            .init_resource::<ScatterScales>()
+            .add_systems(PostUpdate, track_scatter_scales.before(crate::scene_file::track_changes))
             .init_resource::<ModelLibrary>()
             .init_resource::<SpawnKinds>()
             .init_resource::<NextObjectId>()
@@ -329,6 +439,9 @@ fn rock_mesh(seed: u32) -> Mesh {
     m
 }
 
+pub(crate) const GRASS_BLADES: u32 = 16;
+pub(crate) const REED_BLADES: u32 = 10;
+
 /// Clump of curved grass/reed blades (one mesh, vertex-coloured base→tip).
 fn blade_clump(seed: u32, count: u32, height: f32, width: f32, base: [f32; 4], tip: [f32; 4]) -> Mesh {
     let (mut pos, mut nrm, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -398,7 +511,7 @@ fn tent_mesh() -> Mesh {
 
 // ───────────────────────────── Setup ─────────────────────────────
 
-fn build_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+pub(crate) fn build_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let mut vc = |rough: f32, double: bool| {
         mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: rough, reflectance: 0.2, double_sided: double, cull_mode: if double { None } else { Some(bevy::render::render_resource::Face::Back) }, ..default() })
     };
@@ -412,8 +525,8 @@ fn build_assets(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut ma
     let a = PropAssets {
         pines: (0..4).map(|i| meshes.add(pine_mesh(i))).collect(),
         rocks: (0..5).map(|i| meshes.add(rock_mesh(11 + i * 7))).collect(),
-        grass: (0..3).map(|i| meshes.add(blade_clump(i + 1, 16, 0.55, 0.06, rgb(0.03, 0.10, 0.02), rgb(0.16, 0.34, 0.07)))).collect(),
-        reeds: (0..3).map(|i| meshes.add(blade_clump(i + 40, 10, 1.9, 0.07, rgb(0.07, 0.16, 0.04), rgb(0.34, 0.31, 0.12)))).collect(),
+        grass: (0..3).map(|i| meshes.add(blade_clump(i + 1, GRASS_BLADES, 0.55, 0.06, rgb(0.03, 0.10, 0.02), rgb(0.16, 0.34, 0.07)))).collect(),
+        reeds: (0..3).map(|i| meshes.add(blade_clump(i + 40, REED_BLADES, 1.9, 0.07, rgb(0.07, 0.16, 0.04), rgb(0.34, 0.31, 0.12)))).collect(),
         tent: meshes.add(tent_mesh()),
         flame_cone: meshes.add(cone(1.0, 1.0, 10)),
         spark_mesh: meshes.add(Sphere::new(0.028).mesh().ico(1).expect("ico")),
@@ -541,6 +654,7 @@ fn follow_terrain(
 pub(crate) fn sync_props(
     mut commands: Commands,
     version: Res<TerrainVersion>,
+    scales: Option<Res<ScatterScales>>,
     simulation: Option<Res<crate::simulation::SimulationState>>,
     mut seen: Local<Option<u32>>,
     spec: Res<WorldSpec>,
@@ -562,28 +676,29 @@ pub(crate) fn sync_props(
     let mut cx = Ctx { grid: &grid.0, spec: &spec, next_id: 0 };
     let plan=simulation.as_ref().filter(|s|s.graph_active && s.source.as_ref().is_some_and(|source|crate::terrain_render::geometry_matches(source,&spec))).and_then(|s|s.fields.as_ref()).map(|f|f.scatter.clone()).unwrap_or_else(||generate_scatter_plan(&spec,&grid.0));
     for (n, it) in plan.iter().enumerate() {
-        let tf = Transform { translation: it.pos, rotation: it.rot, scale: Vec3::splat(it.scale) };
+        let origin = ScatterOrigin { kind: it.kind, xz: it.pos.xz(), scale: it.scale };
+        let tf = Transform { translation: it.pos, rotation: it.rot, scale: scales.as_deref().map_or(Vec3::splat(it.scale), |edits| origin.restored(edits)) };
         let n = n as u32;
         match it.kind {
             ScatterKind::Pine => {
                 let o = cx.obj("PineTree", ObjectCategory::Vegetation, Vec3::new(2.0, 4.2, 2.0) * it.scale);
                 let h = assets.pines[(hash01(n) * assets.pines.len() as f32) as usize % assets.pines.len()].clone();
-                commands.spawn((Name::new("PineTree"), o, Mesh3d(h), MeshMaterial3d(assets.mats.veg.clone()), tf));
+                commands.spawn((Name::new("PineTree"), o, origin, Mesh3d(h), MeshMaterial3d(assets.mats.veg.clone()), tf));
             }
             ScatterKind::Boulder => {
                 let o = cx.obj("Boulder", ObjectCategory::Rock, Vec3::new(1.2, 0.8, 1.0) * it.scale);
                 let h = assets.rocks[(hash01(n + 7) * assets.rocks.len() as f32) as usize % assets.rocks.len()].clone();
-                commands.spawn((Name::new("Boulder"), o, Mesh3d(h), MeshMaterial3d(assets.mats.rock.clone()), tf));
+                commands.spawn((Name::new("Boulder"), o, origin, Mesh3d(h), MeshMaterial3d(assets.mats.rock.clone()), tf));
             }
             ScatterKind::Grass => {
                 let o = cx.obj("GrassClump", ObjectCategory::Vegetation, Vec3::new(0.3, 0.35, 0.3) * it.scale);
                 let h = assets.grass[n as usize % assets.grass.len()].clone();
-                commands.spawn((Name::new("GrassClump"), o, Mesh3d(h), MeshMaterial3d(assets.mats.blade.clone()), tf, NotShadowCaster));
+                commands.spawn((Name::new("GrassClump"), o, origin, Mesh3d(h), MeshMaterial3d(assets.mats.blade.clone()), tf, NotShadowCaster));
             }
             ScatterKind::Reed => {
                 let o = cx.obj("Reeds", ObjectCategory::Vegetation, Vec3::new(0.35, 1.0, 0.35) * it.scale);
                 let h = assets.reeds[n as usize % assets.reeds.len()].clone();
-                commands.spawn((Name::new("Reeds"), o, Mesh3d(h), MeshMaterial3d(assets.mats.blade.clone()), tf, NotShadowCaster));
+                commands.spawn((Name::new("Reeds"), o, origin, Mesh3d(h), MeshMaterial3d(assets.mats.blade.clone()), tf, NotShadowCaster));
             }
             ScatterKind::WoodenPier => {
                 spawn_pier(&mut commands, &mut cx, &assets, &mut meshes, it);
@@ -593,6 +708,8 @@ pub(crate) fn sync_props(
             }
         }
     }
+    // Empty grid templates have no camp. Library models remain available for manual placement.
+    if !spec.terrain_enabled { return; }
     // external models: ring around the camp, ground-snapped
     let camp = spec.camp_pos();
     for (i, (name, scene)) in lib.models.iter().enumerate() {
@@ -607,14 +724,7 @@ fn mul_tf(pos: Vec3, rot: Quat) -> Transform {
     Transform { translation: pos, rotation: rot, scale: Vec3::ONE }
 }
 
-fn spawn_pier(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes: &mut Assets<Mesh>, it: &ScatterItem) -> Entity {
-    let len = it.scale;
-    let root = it.pos;
-    let rot = it.rot;
-    let ground_rel = |x: f32, z: f32| {
-        let w = root + rot * Vec3::new(x, 0.0, z);
-        cx.grid.sample_height(w.x, w.z) - root.y
-    };
+pub(crate) fn pier_meshes(len: f32, ground_rel: impl Fn(f32, f32) -> f32) -> (Mesh, Mesh, Vec3) {
     let mut wood = MeshAcc::default();
     let plank_m = cube(0.46, 0.09, 2.1);
     let mut x = 0.0;
@@ -677,6 +787,18 @@ fn spawn_pier(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes
     boat.plain(&cube(0.35, 0.06, 0.92), Transform::from_xyz(0.1, 0.3, 0.0), hull);
     boat.plain(&cyl(0.025, 1.9, 5), Transform::from_xyz(-0.4, 0.38, 0.0).with_rotation(Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_z(0.25)), rgb(0.14, 0.09, 0.05));
 
+    (wood.build(), boat.build(), lant_pos)
+}
+
+fn spawn_pier(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes: &mut Assets<Mesh>, it: &ScatterItem) -> Entity {
+    let len = it.scale;
+    let root = it.pos;
+    let rot = it.rot;
+    let ground_rel = |x: f32, z: f32| {
+        let w = root + rot * Vec3::new(x, 0.0, z);
+        cx.grid.sample_height(w.x, w.z) - root.y
+    };
+    let (wood, boat, lant_pos) = pier_meshes(len, ground_rel);
     let half = Vec3::new(len * 0.5, 1.4, 1.4);
     let o = cx.obj("WoodenPier", ObjectCategory::Structure, half);
     let boat_x = (len * 0.55).max(2.0);
@@ -688,10 +810,10 @@ fn spawn_pier(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes
     commands
         .spawn((Name::new("WoodenPier"), o, mul_tf(root, rot), Visibility::default()))
         .with_children(|c| {
-            c.spawn((Name::new("PierDeck"), Mesh3d(meshes.add(wood.build())), MeshMaterial3d(assets.mats.wood.clone()), Transform::default()));
+            c.spawn((Name::new("PierDeck"), Mesh3d(meshes.add(wood)), MeshMaterial3d(assets.mats.wood.clone()), Transform::default()));
             c.spawn((
                 Name::new("RowBoat"),
-                Mesh3d(meshes.add(boat.build())),
+                Mesh3d(meshes.add(boat)),
                 MeshMaterial3d(assets.mats.wood.clone()),
                 Transform::from_xyz(boat_x, -0.52, 2.4).with_rotation(Quat::from_rotation_y(0.18)),
                 Bob { phase: hash01(77) * TAU, base_y: -0.52, yaw: 0.18 },
@@ -702,12 +824,8 @@ fn spawn_pier(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes
         .id()
 }
 
-fn spawn_camp(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes: &mut Assets<Mesh>, _mats: &mut Assets<StandardMaterial>, it: &ScatterItem) -> Entity {
-    let root = it.pos;
-    let g = |x: f32, z: f32| cx.grid.sample_height(root.x + x, root.z + z) - root.y;
+pub(crate) fn camp_mesh(g: impl Fn(f32, f32) -> f32) -> (Mesh, Vec2) {
     let mut acc = MeshAcc::default();
-    let rock_m = &assets.rocks[0];
-    let _ = rock_m;
     let stone_mesh = rock_mesh(5);
     // stone ring
     for k in 0..11u32 {
@@ -741,11 +859,18 @@ fn spawn_camp(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes
     acc.plain(&cube(0.38, 0.22, 0.36), Transform::from_xyz(bx - 0.4, g(bx, bz) + 0.11, bz + 0.5).with_rotation(Quat::from_rotation_y(0.3)), rgb(0.12, 0.075, 0.04));
 
     let tent_off = Vec2::new(-4.8, 3.2);
+    (acc.build(), tent_off)
+}
+
+fn spawn_camp(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes: &mut Assets<Mesh>, _mats: &mut Assets<StandardMaterial>, it: &ScatterItem) -> Entity {
+    let root = it.pos;
+    let g = |x: f32, z: f32| cx.grid.sample_height(root.x + x, root.z + z) - root.y;
+    let (camp, tent_off) = camp_mesh(g);
     let flames = [(0.36_f32, 1.05_f32, 0usize, Vec3::ZERO), (0.26, 0.8, 1, Vec3::ZERO), (0.15, 0.5, 2, Vec3::ZERO), (0.14, 0.55, 0, Vec3::new(0.2, 0.0, 0.1)), (0.12, 0.5, 1, Vec3::new(-0.18, 0.0, 0.12)), (0.12, 0.45, 0, Vec3::new(0.05, 0.0, -0.2))];
 
     let o = cx.obj("CampfireSite", ObjectCategory::Camp, Vec3::new(5.5, 1.6, 5.5));
     let tent_y = g(tent_off.x, tent_off.y);
-    let static_mesh = meshes.add(acc.build());
+    let static_mesh = meshes.add(camp);
     commands
         .spawn((Name::new("CampfireSite"), o, mul_tf(root, it.rot), Visibility::default()))
         .with_children(|c| {
@@ -804,18 +929,23 @@ impl Default for NextObjectId {
     }
 }
 
-fn spawn_lantern(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes: &mut Assets<Mesh>, tf: Transform) -> Entity {
+pub(crate) fn lantern_mesh() -> (Mesh, Vec3) {
     let dark = rgb(0.07, 0.045, 0.03);
     let mut acc = MeshAcc::default();
     acc.plain(&cyl(0.05, 2.4, 6), Transform::from_xyz(0.0, 1.2, 0.0), dark);
     acc.plain(&cube(0.05, 0.05, 0.7), Transform::from_xyz(0.0, 2.38, 0.35), dark);
     acc.plain(&cube(0.012, 0.2, 0.012), Transform::from_xyz(0.0, 2.32, 0.62), rgb(0.03, 0.03, 0.03));
     let lp = Vec3::new(0.0, 2.12, 0.62);
+    (acc.build(), lp)
+}
+
+fn spawn_lantern(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, meshes: &mut Assets<Mesh>, tf: Transform) -> Entity {
+    let (post, lp) = lantern_mesh();
     let o = cx.obj("Lantern", ObjectCategory::Structure, Vec3::new(0.4, 1.3, 0.7));
     commands
         .spawn((Name::new("Lantern"), o, tf, Visibility::default()))
         .with_children(|c| {
-            c.spawn((Name::new("LanternPost"), Mesh3d(meshes.add(acc.build())), MeshMaterial3d(assets.mats.wood.clone()), Transform::default()));
+            c.spawn((Name::new("LanternPost"), Mesh3d(meshes.add(post)), MeshMaterial3d(assets.mats.wood.clone()), Transform::default()));
             c.spawn((Name::new("LanternGlass"), Mesh3d(meshes.add(cube(0.18, 0.26, 0.18))), MeshMaterial3d(assets.mats.lantern_glass.clone()), Transform::from_translation(lp), NotShadowCaster));
             c.spawn((
                 Name::new("LanternLight"),
@@ -827,9 +957,24 @@ fn spawn_lantern(commands: &mut Commands, cx: &mut Ctx, assets: &PropAssets, mes
         .id()
 }
 
+impl PropAssets {
+    /// The placement preview uses the same deterministic variation as the committed prop.
+    pub(crate) fn variation(&self, kind: &str, id: u32) -> Option<(Handle<Mesh>, f32)> {
+        let seed = id.wrapping_mul(2654435761);
+        let scale = 0.9 + 0.5 * hash01(seed ^ 0x55);
+        let (meshes, scale) = match kind {
+            "pine" => (&self.pines, scale),
+            "boulder" => (&self.rocks, scale * 1.4),
+            _ => return None,
+        };
+        let index = (hash01(seed) * meshes.len() as f32) as usize % meshes.len();
+        Some((meshes[index].clone(), scale))
+    }
+}
+
 /// Spawn one editor object on the terrain. Returns the root and its spawn transform.
 #[allow(clippy::too_many_arguments)]
-pub fn spawn_user_prop(
+pub(crate) fn spawn_user_prop(
     commands: &mut Commands,
     assets: &PropAssets,
     kind: &str,
@@ -841,25 +986,21 @@ pub fn spawn_user_prop(
     meshes: &mut Assets<Mesh>,
     mats: &mut Assets<StandardMaterial>,
     server: &AssetServer,
-    kinds: &SpawnKinds,
-) -> Option<(Entity, Transform)> {
+    prepared: Option<PreparedSpawn>,
+) -> (Entity, Transform) {
     let mut cx = Ctx { grid, spec, next_id: id - 1 };
     let rot = Quat::from_rotation_y(yaw);
-    let seed = id.wrapping_mul(2654435761);
-    let var = hash01(seed);
-    let scale = 0.9 + 0.5 * hash01(seed ^ 0x55);
     let (e, tf) = match kind {
-        "pine" => {
+        "pine" | "boulder" => {
+            let (h, scale) = assets.variation(kind, id).unwrap();
             let tf = Transform { translation: pos, rotation: rot, scale: Vec3::splat(scale) };
-            let o = cx.obj("PineTree", ObjectCategory::Vegetation, Vec3::new(2.0, 4.2, 2.0) * scale);
-            let h = assets.pines[(var * assets.pines.len() as f32) as usize % assets.pines.len()].clone();
-            (commands.spawn((Name::new("PineTree"), o, Mesh3d(h), MeshMaterial3d(assets.mats.veg.clone()), tf)).id(), tf)
-        }
-        "boulder" => {
-            let tf = Transform { translation: pos, rotation: rot, scale: Vec3::splat(scale * 1.4) };
-            let o = cx.obj("Boulder", ObjectCategory::Rock, Vec3::new(1.2, 0.8, 1.0) * scale * 1.4);
-            let h = assets.rocks[(var * assets.rocks.len() as f32) as usize % assets.rocks.len()].clone();
-            (commands.spawn((Name::new("Boulder"), o, Mesh3d(h), MeshMaterial3d(assets.mats.rock.clone()), tf)).id(), tf)
+            let (name, category, half, mat) = if kind == "pine" {
+                ("PineTree", ObjectCategory::Vegetation, Vec3::new(2.0, 4.2, 2.0), &assets.mats.veg)
+            } else {
+                ("Boulder", ObjectCategory::Rock, Vec3::new(1.2, 0.8, 1.0), &assets.mats.rock)
+            };
+            let o = cx.obj(name, category, half * scale);
+            (commands.spawn((Name::new(name), o, Mesh3d(h), MeshMaterial3d(mat.clone()), tf)).id(), tf)
         }
         "campfire" => {
             let it = ScatterItem { kind: ScatterKind::CampfireSite, pos, rot, scale: 1.0 };
@@ -895,15 +1036,15 @@ pub fn spawn_user_prop(
             let scene = server.load(GltfAssetLabel::Scene(0).from_asset(model_asset_path(file)));
             (commands.spawn((Name::new(stem), o, WorldAssetRoot(scene), tf)).id(), tf)
         }
-        k => {
-            let handler = kinds.find(k)?;
+        _ => {
+            let handler = prepared.expect("custom spawn was prepared");
             let tf = mul_tf(pos, rot);
-            let mut sc = SpawnCtx { commands: &mut *commands, meshes: &mut *meshes, mats: &mut *mats, server, tf, id };
-            (handler(&mut sc, k)?, tf)
+            let mut sc = SpawnCtx { commands: &mut *commands, meshes: &mut *meshes, mats: &mut *mats, server, grid, tf, id };
+            (handler(&mut sc), tf)
         }
     };
     commands.entity(e).remove::<PropRoot>().insert(UserProp { kind: kind.to_string() });
-    Some((e, tf))
+    (e, tf)
 }
 
 // ───────────────────────────── Animation ─────────────────────────────

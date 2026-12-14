@@ -58,13 +58,10 @@ impl Plugin for TerrainRenderPlugin {
 }
 
 pub fn generate_world(spec: &WorldSpec) -> HeightfieldGrid {
-    let mut grid = HeightfieldGrid::generate(spec);
     if !spec.terrain_enabled {
-        // Empty Grid Scene: flat ground at Y = 0 so snapping / raycasts keep working.
-        grid.heights.fill(0.0);
-        grid.erosion_mask.fill(0.0);
-        return grid;
+        return HeightfieldGrid::new(spec.resolution as usize, spec.size);
     }
+    let mut grid = HeightfieldGrid::generate(spec);
     grid.erode_hydraulic(spec.erosion_droplets, spec.seed as u64);
     grid.erode_thermal(spec.thermal_iterations, 35.0);
     grid.clamp_heights(spec.max_height);
@@ -114,13 +111,39 @@ pub fn build_terrain_mesh(g: &HeightfieldGrid, splats: &[Splat]) -> Mesh {
         .with_inserted_indices(Indices::U32(idx))
 }
 
-fn setup_terrain(mut commands: Commands, spec: Res<WorldSpec>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
-    let grid = generate_world(&spec);
-    let splats = grid.build_splatmap(&spec);
+/// The desktop app can prepare the initial terrain while Bevy initializes the renderer.
+#[derive(Resource)]
+pub struct InitialTerrain {
+    spec: WorldSpec,
+    data: Option<(HeightfieldGrid, Mesh)>,
+}
+
+impl InitialTerrain {
+    pub fn prepare(spec: WorldSpec) -> Self {
+        Self { data: Some(Self::build(&spec)), spec }
+    }
+
+    fn build(spec: &WorldSpec) -> (HeightfieldGrid, Mesh) {
+        let grid = generate_world(spec);
+        let mesh = build_terrain_mesh(&grid, &grid.build_splatmap(spec));
+        (grid, mesh)
+    }
+
+    fn take(&mut self, spec: &WorldSpec) -> Option<(HeightfieldGrid, Mesh)> {
+        if self.spec != *spec { return None; }
+        self.data.take()
+    }
+}
+
+fn setup_terrain(mut commands: Commands, spec: Res<WorldSpec>, initial: Option<ResMut<InitialTerrain>>,
+    mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    let (grid, mesh) = initial.and_then(|mut prepared| prepared.take(&spec))
+        .unwrap_or_else(|| InitialTerrain::build(&spec));
+    commands.remove_resource::<InitialTerrain>();
     commands.spawn((
         Name::new("Terrain"),
         TerrainMesh,
-        Mesh3d(meshes.add(build_terrain_mesh(&grid, &splats))),
+        Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.88, reflectance: 0.2, ..default() })),
     ));
     commands.insert_resource(TerrainGrid(grid));
@@ -193,4 +216,30 @@ pub(crate) fn rebuild_on_spec_change(
         }
     }
     version.0 += 1;
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn prepared_terrain_matches_normal_generation_and_is_consumed_once() {
+        let spec = WorldSpec {
+            resolution: 33, erosion_droplets: 50, thermal_iterations: 1, ..default()
+        };
+        let mut prepared = InitialTerrain::prepare(spec.clone());
+        let mut different = spec.clone();
+        different.seed += 1;
+        assert!(prepared.take(&different).is_none());
+        let (grid, mesh) = prepared.take(&spec).unwrap();
+        assert_eq!(grid, generate_world(&spec));
+        assert_eq!(mesh.count_vertices(), grid.n * grid.n);
+        assert!(prepared.take(&spec).is_none());
+    }
+
+    #[test]
+    fn empty_grid_preserves_dimensions_without_noise_or_erosion() {
+        let spec = WorldSpec { terrain_enabled: false, resolution: 65, size: 128., ..default() };
+        assert_eq!(generate_world(&spec), HeightfieldGrid::new(65, 128.));
+    }
 }

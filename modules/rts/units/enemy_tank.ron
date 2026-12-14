@@ -1,0 +1,13 @@
+(
+    name: "Battle Tank",
+    kind: Vehicle,
+    faction: Enemy,
+    hp: 400.0,
+    speed: 7.0,
+    radius: 1.1,
+    cost: 700,
+    build_time: 8.0,
+    weapon: Some((range: 17.0, damage: 35.0, cooldown: 1.7)),
+    color: (0.66, 0.2, 0.14),
+    scale: 1.0,
+)

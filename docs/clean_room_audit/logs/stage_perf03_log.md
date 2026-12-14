@@ -1,0 +1,19 @@
+# PERF-03 · 2026-12-05 10:16 UTC · PASS по ускорению первичной загрузки
+- crates/arc_studio_app/src/main.rs запускает подготовку рельефа параллельно инициализации Bevy, ARC_FRAME_TIMES выводит ARC_LOAD.
+- src/terrain_render.rs принимает подготовленные сетку и меш только один раз при совпадении WorldSpec. Пустая сцена пропускает генерацию шума и эрозию.
+- src/thumbnails.rs проверяет содержимое GLB в фоне. Четыре PNG 128×128 размещены в assets/thumbnails/rts/.
+- При промахе работает камера Bevy с проверкой зависимостей и готовности конвейеров вместо фиксированного прогрева первых трёх моделей.
+- cargo check --workspace --tests PASS. cargo test -p bevy_arc_studio --lib PASS, 202/202, включая 5 новых. Сборка arc_studio_app PASS.
+- Linux Vulkan, dev opt-level 1/3, 1600×900 FIFO, Classic High, seed 1337, 1705 объектов. В фоне работала игра, загрузка GPU менялась.
+- BRP 15755, Escape после 1 с, три завершённых запуска каждой версии, медианы. Прерванный запуск повторён. Логи target/perf03/{pre,post}{1,2,3}.log.
+- Старт процесса до ответа BRP 625 → 381 мс. Это индикатор запуска, не время показа первого кадра.
+- От входа в редактор до четырёх готовых GLB-миниатюр 8669,8 → 65,9 мс. Принудительный рендер без PNG 1158 мс, четыре файла совпали побайтно.
+- Первые 600 кадров со стартовым экраном, мс. Среднее 17,445 → 17,100. P95 22,860 → 21,129. P99 54,920 → 27,354.
+- Медиана максимума 141,609 → 144,112 мс. В post2 спустя 8,87 с после входа отмечен кадр 150,095 мс, причина не установлена.
+- За первые 10 с редактора кадров >25 мс 15 → 5. За первую секунду суммарно по трём запускам 7 → 1.
+- BRP, визуально проверены docs/screenshots/stage_perf03_early_before.png и docs/screenshots/stage_perf03_early_after.png.
+- Проверены docs/screenshots/stage_perf03_post1.png и docs/screenshots/stage_perf03_live.png. Сцена и вёрстка сохранены, scene_dirty=false.
+- Кэш Graphify устарел, новых узлов нет. SHA-256 src/thumbnails.rs 3d5056ff3be7063688ce326e2a6ec870353e9dc013702c3b11ca31bea615fd3e
+- SHA-256 src/terrain_render.rs ded9a9a3db6a9abab1bed35d64da654a066721934584991afc9f988e35a6e850
+- SHA-256 crates/arc_studio_app/src/main.rs 4e67c127feb5a8115b216baf3651047b325e7626d802f870288accbf161d00cc
+- BRP завершён. R2 без изменений.

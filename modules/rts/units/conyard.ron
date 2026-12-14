@@ -1,0 +1,11 @@
+(
+    name: "Construction Yard",
+    kind: Building,
+    faction: Epsilon,
+    hp: 1500.0,
+    cost: 0,
+    build_time: 0.0,
+    color: (0.34, 0.2, 0.52),
+    scale: 1.0,
+    size: (4.0, 2.6, 4.0),
+)

@@ -94,7 +94,7 @@ impl Plugin for SelectionPlugin {
                 cfg.depth_bias = -0.2;
                 cfg.line.width = 3.0;
             })
-            .add_systems(Update, (mark_pickable, init_spawn_scale, prune_selection, env_select, selection_input.after(gizmo_system), draw_selection).chain())
+            .add_systems(Update, (mark_pickable, init_spawn_scale, prune_selection, env_select, selection_input.after(gizmo_system).run_if(crate::ui_assets::not_placing), draw_selection).chain())
             .add_systems(EguiPrimaryContextPass, draw_marquee);
     }
 }
